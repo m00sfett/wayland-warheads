@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Launcher: resolves its own location so it also works through a symlink.
+here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+PYTHONPATH="$here/src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m warheads "$@"
