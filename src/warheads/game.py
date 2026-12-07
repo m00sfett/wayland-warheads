@@ -26,9 +26,9 @@ class Weapon:
 
 
 WEAPONS = (
-    Weapon("Bombe", 8, 45),
-    Weapon("Dicke Berta", 14, 60, ammo=2),
-    Weapon("Dreier", 6, 28, count=3, spread=5, ammo=3),
+    Weapon("Shell", 8, 45),
+    Weapon("Big Bertha", 14, 60, ammo=2),
+    Weapon("Triple Shot", 6, 28, count=3, spread=5, ammo=3),
 )
 
 
@@ -196,7 +196,7 @@ class Game:
         r = self.rng
         self.heights = generate_terrain(self.w, r)
         xs = [r.uniform(0.06, 0.3) * self.w, r.uniform(0.7, 0.94) * self.w]
-        self.tanks = [Tank("DU" if not self.demo else "CPU 1", xs[0], 45, 0xFF5CE65C, cpu=self.demo),
+        self.tanks = [Tank("YOU" if not self.demo else "CPU 1", xs[0], 45, 0xFF5CE65C, cpu=self.demo),
                       Tank("CPU" if not self.demo else "CPU 2", xs[1], 135, 0xFFF05050, cpu=True)]
         for t in self.tanks:
             i = int(t.x)
@@ -390,12 +390,12 @@ class Game:
         self.state = "over"
         self.timer = 4.0
         if not any(alive):
-            self.message = "UNENTSCHIEDEN!"
+            self.message = "DRAW!"
             self.winner = None
         else:
             self.winner = alive.index(True)
             w = self.tanks[self.winner]
-            self.message = "DU GEWINNST!" if w.name == "DU" else f"{w.name} GEWINNT!"
+            self.message = "YOU WIN!" if w.name == "YOU" else f"{w.name} WINS!"
 
     def score_round_and_restart(self):
         if self.state == "over" and self.winner is not None:

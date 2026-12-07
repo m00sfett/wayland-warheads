@@ -205,18 +205,18 @@ class GameView(QQuickPaintedItem):
         ammo = "" if t.ammo[t.weapon] < 0 else f" x{t.ammo[t.weapon]}"
         self.text(p, 3, 9, f"{me.name} {int(me.hp):3d}%", me.color)
         self.text(p, gm.w - 60, 9, f"{cpu.name} {int(cpu.hp):3d}%", cpu.color)
-        info = f"{t.name}: WINKEL {int(round(t.angle)):3d}  KRAFT {int(round(t.power)):3d}  " \
-               f"[{t.weapon + 1}] {w.name.upper()}{ammo}  SPRIT {int(t.fuel):2d}"
+        info = f"{t.name}: ANGLE {int(round(t.angle)):3d}  POWER {int(round(t.power)):3d}  " \
+               f"[{t.weapon + 1}] {w.name.upper()}{ammo}  FUEL {int(t.fuel):2d}"
         self.text(p, 3, 18, info, 0xFFE0E0E0)
         arrows = ">" * min(5, int(abs(gm.wind) / 5) + 1) if gm.wind > 0 else "<" * min(5, int(abs(gm.wind) / 5) + 1)
         mid = gm.w // 2
         self.text(p, mid - 30, 9, f"WIND {arrows} {abs(gm.wind):4.1f}", 0xFF9AD0FF)
         self.text(p, mid - 10, 18, f"{gm.score[0]} : {gm.score[1]}", 0xFFFFFFFF)
         if t.cpu and gm.state == "aim" and gm.timer > 0:
-            self.text(p, mid - 25, 27, "CPU DENKT ...", 0xFFFFD060)
+            self.text(p, mid - 25, 27, "CPU THINKING ...", 0xFFFFD060)
         if gm.message:
             self.text(p, mid - len(gm.message) * 3, 40, gm.message, 0xFFFFE040)
-            self.text(p, mid - 50, 50, "N = sofort neue Runde", 0xFFC0C0C0)
+            self.text(p, mid - 50, 50, "N = new round now", 0xFFC0C0C0)
 
 def main(argv=None):
     argv = sys.argv if argv is None else argv
@@ -228,14 +228,14 @@ def main(argv=None):
     engine.rootContext().setContextProperty("stripHeight", g.H * SCALE)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("main.qml"))))
     if not engine.rootObjects():
-        print("QML konnte nicht geladen werden (layer-shell-qt installiert?)", file=sys.stderr)
+        print("Could not load QML (is layer-shell-qt installed?)", file=sys.stderr)
         return 1
     win = engine.rootObjects()[0]
     screens = QGuiApplication.screens()
     wanted = argv[argv.index("--screen") + 1] if "--screen" in argv[:-1] else None
     by_name = [s for s in screens if s.name() == wanted]
     if wanted and not by_name:
-        print(f"Bildschirm {wanted!r} unbekannt, vorhanden: {[s.name() for s in screens]}", file=sys.stderr)
+        print(f"Unknown screen {wanted!r}, available: {[s.name() for s in screens]}", file=sys.stderr)
     # default: the biggest screen, Qt's "primary" is often the small side monitor
     scr = by_name[0] if by_name else max(screens, key=lambda s: s.size().width() * s.size().height())
     win.setScreen(scr)

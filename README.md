@@ -1,43 +1,44 @@
 # Wayland Warheads
 
-Kleines Retro-Artilleriespiel für zwischendurch: Zwei Pixel-Panzer stehen auf einem
-zerstörbaren Hügelprofil, das als durchsichtiges Overlay direkt über der Taskleiste liegt,
-und beschießen sich abwechselnd. Gegner ist die CPU.
+<img src="assets/wayland-warheads.png" width="96" align="right" alt="Wayland Warheads icon">
 
-*A tiny retro artillery game that lives on top of your KDE Plasma taskbar (Wayland layer-shell).*
+A tiny retro artillery game that lives on top of your taskbar. Two pixel tanks sit on a
+destructible hill profile drawn as a transparent Wayland overlay along the bottom of your
+screen and take turns lobbing shells at each other. Your opponent is the CPU.
 
-## Voraussetzungen
+## Requirements
 
-- Wayland-Compositor mit `wlr-layer-shell` (KDE Plasma/KWin, Hyprland, Sway). GNOME geht nicht.
-- Python 3.11+, PySide6, numpy, layer-shell-qt. Auf Arch/CachyOS:
+- A Wayland compositor with `wlr-layer-shell` support (KDE Plasma/KWin, Hyprland, Sway).
+  GNOME is not supported.
+- Python 3.11+, PySide6, numpy and layer-shell-qt. On Arch/CachyOS:
 
 ```bash
 sudo pacman -S pyside6 python-numpy layer-shell-qt
 ```
 
-## Starten
+## Running
 
 ```bash
-./wayland-warheads            # du gegen die CPU
-./wayland-warheads --hard     # treffsicherere CPU
-./wayland-warheads --demo     # CPU gegen CPU
-./wayland-warheads --screen DP-1   # Bildschirm wählen (Standard: der größte)
+./wayland-warheads                 # you vs. the CPU
+./wayland-warheads --hard          # a sharper-shooting CPU
+./wayland-warheads --demo          # CPU vs. CPU
+./wayland-warheads --screen DP-1   # pick a screen (default: the largest one)
 ```
 
-## Steuerung
+## Controls
 
-| Taste | Wirkung |
+| Key | Action |
 |---|---|
-| ← / → | Rohrwinkel |
-| ↑ / ↓ | Schusskraft (Shift = schneller) |
-| A / D | fahren (begrenzter Sprit pro Zug) |
-| 1 / 2 / 3 | Waffe: Bombe, Dicke Berta, Dreier |
-| Leertaste | Feuer |
-| N | neue Runde |
-| Esc / Q | beenden |
+| ← / → | barrel angle |
+| ↑ / ↓ | shot power (hold Shift for faster) |
+| A / D | drive (limited fuel per turn) |
+| 1 / 2 / 3 | weapon: Shell, Big Bertha, Triple Shot |
+| Space | fire |
+| N | new round |
+| Esc / Q | quit |
 
-Falls die Tasten nicht reagieren: einmal auf den Hügelstreifen klicken. Solange das Spiel
-läuft, verdeckt der Streifen die Taskleiste und nimmt deren Klicks an.
+If the keys don't respond, click the hill strip once. While the game is running the strip
+covers the taskbar and takes its clicks.
 
 ## Tests
 
@@ -45,4 +46,10 @@ läuft, verdeckt der Streifen die Taskleiste und nimmt deren Klicks an.
 python3 -m unittest discover -s tests
 ```
 
-Status: Beta. Kein Sound.
+## Status
+
+Beta. No sound yet.
+
+## License
+
+[GNU Affero General Public License v3.0](LICENSE)
