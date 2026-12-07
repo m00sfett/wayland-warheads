@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.4 — 2026-12-07 (beta)
+
+- Bigger, more detailed tanks (15 × 7 px with wheels, shaded hull and a thicker barrel); hit box, blast reach and muzzle position scale with them.
+- Health bar and turn marker moved above the barrel so they never overlap it.
+
 ## 0.0.3 — 2026-12-07 (beta)
 
 - The battlefield now sits on top of the taskbar instead of covering it; the taskbar stays visible and usable.

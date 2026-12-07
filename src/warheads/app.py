@@ -168,27 +168,35 @@ class GameView(QQuickPaintedItem):
     def draw_tank(self, p, gm, t):
         x, y = int(round(t.x)), t.y
         body = QColor.fromRgba(t.color if t.alive else 0xFF404040)
-        dark = body.darker(160)
-        if t.alive:  # barrel
-            a = math.radians(t.angle)
-            for i in range(1, 6):
-                self.px(p, x + i * math.cos(a), y + 3.5 + i * math.sin(a), 0xFFD0D0D0)
+        dark, light = body.darker(170), body.lighter(130)
         b = self.sy(y)
-        p.fillRect(x - 4, b, 9, 1, QColor(40, 40, 40))       # tracks
-        p.fillRect(x - 4, b - 1, 9, 1, dark)
-        p.fillRect(x - 3, b - 2, 7, 1, body)
-        p.fillRect(x - 1, b - 3, 3, 1, body)                 # dome
+        if t.alive:  # 2 px thick barrel, drawn first so the turret overlaps its root
+            a = math.radians(t.angle)
+            for i in range(2, g.BARREL + 1):
+                bx, by = x + i * math.cos(a), y + g.PIVOT + i * math.sin(a)
+                self.px(p, bx, by, 0xFFD8D8D8)
+                self.px(p, bx, by - 1, 0xFF9A9A9A)
+        p.fillRect(x - 6, b, 13, 1, QColor(75, 75, 75))              # track bottom
+        for wx in range(x - 6, x + 7, 3):
+            p.fillRect(wx, b - 1, 2, 1, QColor(140, 140, 140))       # wheels
+        p.fillRect(x - 7, b - 2, 15, 1, QColor(45, 45, 45))          # track top
+        p.fillRect(x - 7, b - 3, 15, 1, dark)                        # hull
+        p.fillRect(x - 6, b - 4, 13, 1, body)
+        p.fillRect(x - 5, b - 5, 11, 1, light)
+        p.fillRect(x - 3, b - 6, 7, 1, body)                         # turret
+        p.fillRect(x - 2, b - 7, 5, 1, light)
         if not t.alive:
             if int(self.blink * 6 + x) % 3 == 0:
-                self.px(p, x, y + 5 + (self.blink * 3 % 4), 0xA0808080)  # smoke
+                self.px(p, x, y + g.TANK_H + (self.blink * 3 % 5), 0xA0808080)  # smoke
             return
-        # tiny HP bar
-        p.fillRect(x - 5, b - 7, 11, 1, QColor(0, 0, 0, 160))
-        p.fillRect(x - 5, b - 7, max(1, int(11 * t.hp / 100)), 1,
+        hp_y = b - int(g.PIVOT + g.BARREL) - 3  # above the barrel even when it points straight up
+        p.fillRect(x - 7, hp_y, 15, 2, QColor(0, 0, 0, 160))
+        p.fillRect(x - 7, hp_y, max(1, int(15 * t.hp / 100)), 2,
                    QColor(80, 220, 80) if t.hp > 50 else QColor(240, 200, 40) if t.hp > 25 else QColor(240, 60, 60))
         if t is gm.active and gm.state == "aim" and int(self.blink * 3) % 2:
-            p.fillRect(x, b - 11, 1, 2, QColor(255, 255, 255))
-            p.fillRect(x - 1, b - 10, 3, 1, QColor(255, 255, 255))
+            p.fillRect(x, hp_y - 6, 1, 3, QColor(255, 255, 255))     # turn marker
+            p.fillRect(x - 1, hp_y - 4, 3, 1, QColor(255, 255, 255))
+            p.fillRect(x - 2, hp_y - 5, 5, 1, QColor(255, 255, 255))
 
     def text(self, p, x, y, s, color=0xFFFFFFFF):
         p.setFont(self.font)

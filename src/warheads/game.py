@@ -13,6 +13,10 @@ V_PER_POWER = 4.2  # power 100 -> 420 px/s, enough to cross a 1536 px wide strip
 FUEL = 40.0        # px of driving per turn
 TURN_ANGLE_SPEED = 40.0
 TURN_POWER_SPEED = 25.0
+TANK_HALF = 7      # tank is 2*TANK_HALF+1 px wide
+TANK_H = 7         # tank height in px
+PIVOT = 5.5        # barrel pivot height above the tank's base
+BARREL = 8         # barrel length
 
 
 @dataclass(frozen=True)
@@ -55,7 +59,7 @@ class Tank:
 
     def muzzle(self):
         a = math.radians(self.angle)
-        return self.x + 5 * math.cos(a), self.y + 3.5 + 5 * math.sin(a)
+        return self.x + BARREL * math.cos(a), self.y + PIVOT + BARREL * math.sin(a)
 
 
 @dataclass
@@ -104,7 +108,7 @@ def generate_terrain(w, rng):
 
 def ground_under(heights, x):
     i = int(x)
-    return max(heights[max(0, i - 3):i + 4])
+    return max(heights[max(0, i - TANK_HALF + 1):i + TANK_HALF])
 
 
 def step(p, wind, dt=DT):
@@ -121,7 +125,7 @@ def collide(p, heights, tanks):
         return "out"
     for t in tanks:
         if t.alive and (t is not p.owner or p.age > 0.25) \
-                and abs(p.x - t.x) <= 4.5 and t.y <= p.y <= t.y + 5:
+                and abs(p.x - t.x) <= TANK_HALF + 0.5 and t.y <= p.y <= t.y + TANK_H:
             return t
     if p.y <= heights[int(p.x)]:
         return "ground"
@@ -131,7 +135,7 @@ def collide(p, heights, tanks):
 def launch(tank, angle=None, power=None, weapon=WEAPONS[0], spread=0.0):
     a = math.radians((tank.angle if angle is None else angle) + spread)
     v = (tank.power if power is None else power) * V_PER_POWER
-    mx, my = tank.x + 5 * math.cos(a), tank.y + 3.5 + 5 * math.sin(a)
+    mx, my = tank.x + BARREL * math.cos(a), tank.y + PIVOT + BARREL * math.sin(a)
     return Projectile(mx, my, v * math.cos(a), v * math.sin(a), weapon, tank)
 
 
@@ -166,7 +170,7 @@ def best_shot(shooter, target, wind, heights, tanks, weapon=WEAPONS[0]):
         if imp is None:
             return 1e9
         d = abs(imp[0] - target.x) + 0.3 * abs(imp[1] - target.y)
-        if abs(imp[0] - shooter.x) < weapon.radius + 6:
+        if abs(imp[0] - shooter.x) < weapon.radius + TANK_HALF + 2:
             d += 1e6  # never blow yourself up
         return d
 
@@ -200,8 +204,9 @@ class Game:
                       Tank("CPU" if not self.demo else "CPU 2", xs[1], 135, 0xFFF05050, cpu=True)]
         for t in self.tanks:
             i = int(t.x)
-            flat = sum(self.heights[i - 6:i + 7]) / 13
-            for x in range(i - 6, i + 7):
+            pad = TANK_HALF + 3
+            flat = sum(self.heights[i - pad:i + pad + 1]) / (2 * pad + 1)
+            for x in range(i - pad, i + pad + 1):
                 self.heights[x] = flat
             t.y = flat
         self.terrain_version = getattr(self, "terrain_version", 0) + 1
@@ -269,7 +274,7 @@ class Game:
         if self.state != "aim" or t.fuel <= 0 or t.vy:
             return
         d = direction * 30 * dt
-        nx = min(self.w - 5, max(4, t.x + d))
+        nx = min(self.w - TANK_HALF - 1, max(TANK_HALF, t.x + d))
         g0, g1 = ground_under(self.heights, t.x), ground_under(self.heights, nx)
         if g1 - g0 > 3 * abs(d) + 0.5:
             return  # too steep
@@ -354,10 +359,10 @@ class Game:
         if dmg <= 0 or not t.alive:
             return
         t.hp = max(0, t.hp - dmg)
-        self.particles.append(Particle(t.x, t.y + 10, 0, 12, 1.4, 0xFFFFFFFF, f"-{dmg}"))
+        self.particles.append(Particle(t.x, t.y + TANK_H + 8, 0, 12, 1.4, 0xFFFFFFFF, f"-{dmg}"))
         if not t.alive:
-            self.explosions.append(Explosion(t.x, t.y + 3, 10, dur=0.8))
-            self._debris(t.x, t.y + 3, 30, [0xFFFFD040, 0xFFFF7020, t.color, 0xFF404040])
+            self.explosions.append(Explosion(t.x, t.y + TANK_H / 2, 13, dur=0.8))
+            self._debris(t.x, t.y + TANK_H / 2, 40, [0xFFFFD040, 0xFFFF7020, t.color, 0xFF404040])
 
     def explode(self, x, y, weapon, direct=None):
         r = weapon.radius
@@ -366,8 +371,8 @@ class Game:
         self.terrain_version += 1
         self._debris(x, y, int(r * 2), [0xFF8A5A2B, 0xFF6B4220, 0xFF4E8F2E, 0xFFFFC040])
         for t in self.tanks:
-            d = math.hypot(t.x - x, t.y + 2 - y)
-            reach = r + 4
+            d = math.hypot(t.x - x, t.y + TANK_H / 2 - y)
+            reach = r + TANK_HALF
             if t is direct or d < reach:
                 frac = 1.0 if t is direct else 1 - d / reach
                 self.hurt(t, weapon.damage * (0.35 + 0.65 * frac))
