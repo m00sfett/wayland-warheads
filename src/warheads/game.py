@@ -6,10 +6,10 @@ import math
 import random
 from dataclasses import dataclass, field
 
-H = 120            # strip height in game pixels
+H = 150            # strip height in game pixels
 G = 120.0          # gravity, px/s^2
 DT = 1 / 60
-V_PER_POWER = 3.5  # power 100 -> 350 px/s
+V_PER_POWER = 4.2  # power 100 -> 420 px/s, enough to cross a 1536 px wide strip
 FUEL = 40.0        # px of driving per turn
 TURN_ANGLE_SPEED = 40.0
 TURN_POWER_SPEED = 25.0

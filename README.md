@@ -2,9 +2,8 @@
 
 <img src="assets/wayland-warheads.png" width="96" align="right" alt="Wayland Warheads icon">
 
-A tiny retro artillery game that lives on top of your taskbar. Two pixel tanks sit on a
-destructible hill profile drawn as a transparent Wayland overlay along the bottom of your
-screen and take turns lobbing shells at each other. Your opponent is the CPU.
+A tiny retro artillery game that sits on top of your taskbar. Two pixel tanks sit on a
+destructible hill profile drawn as a transparent Wayland overlay right above your taskbar and take turns lobbing shells at each other. Your opponent is the CPU.
 
 ## Requirements
 
@@ -37,8 +36,9 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt
 | N | new round |
 | Esc / Q | quit |
 
-If the keys don't respond, click the hill strip once. While the game is running the strip
-covers the taskbar and takes its clicks.
+If the keys don't respond, click the hill strip once. The strip docks right on top of your
+taskbar (it respects the panel's reserved space), so the taskbar stays usable; windows behind
+the strip can't be clicked while the game is running.
 
 ## Tests
 

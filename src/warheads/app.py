@@ -16,7 +16,7 @@ from PySide6.QtQuick import QQuickPaintedItem  # noqa: E402
 
 from . import game as g  # noqa: E402
 
-SCALE = 3  # logical pixels per game pixel -> chunky retro look
+SCALE = 2  # logical pixels per game pixel -> retro look, not too chunky
 QML_IMPORT_NAME = "Warheads"
 QML_IMPORT_MAJOR_VERSION = 1
 OPTIONS = {"demo": False, "hard": False}
@@ -61,7 +61,7 @@ class GameView(QQuickPaintedItem):
         self.terrain_img = None
         self.terrain_ver = -1
         self.font = QFont("Monospace")
-        self.font.setPixelSize(8)
+        self.font.setPixelSize(10)
         self.font.setStyleStrategy(QFont.NoAntialias)
         self.clock = QElapsedTimer()
         self.acc = 0.0
@@ -203,20 +203,20 @@ class GameView(QQuickPaintedItem):
         t = gm.active
         w = g.WEAPONS[t.weapon]
         ammo = "" if t.ammo[t.weapon] < 0 else f" x{t.ammo[t.weapon]}"
-        self.text(p, 3, 9, f"{me.name} {int(me.hp):3d}%", me.color)
-        self.text(p, gm.w - 60, 9, f"{cpu.name} {int(cpu.hp):3d}%", cpu.color)
+        self.text(p, 3, 10, f"{me.name} {int(me.hp):3d}%", me.color)
+        self.text(p, gm.w - 70, 10, f"{cpu.name} {int(cpu.hp):3d}%", cpu.color)
         info = f"{t.name}: ANGLE {int(round(t.angle)):3d}  POWER {int(round(t.power)):3d}  " \
                f"[{t.weapon + 1}] {w.name.upper()}{ammo}  FUEL {int(t.fuel):2d}"
-        self.text(p, 3, 18, info, 0xFFE0E0E0)
+        self.text(p, 3, 21, info, 0xFFE0E0E0)
         arrows = ">" * min(5, int(abs(gm.wind) / 5) + 1) if gm.wind > 0 else "<" * min(5, int(abs(gm.wind) / 5) + 1)
         mid = gm.w // 2
-        self.text(p, mid - 30, 9, f"WIND {arrows} {abs(gm.wind):4.1f}", 0xFF9AD0FF)
-        self.text(p, mid - 10, 18, f"{gm.score[0]} : {gm.score[1]}", 0xFFFFFFFF)
+        self.text(p, mid - 36, 10, f"WIND {arrows} {abs(gm.wind):4.1f}", 0xFF9AD0FF)
+        self.text(p, mid - 12, 21, f"{gm.score[0]} : {gm.score[1]}", 0xFFFFFFFF)
         if t.cpu and gm.state == "aim" and gm.timer > 0:
-            self.text(p, mid - 25, 27, "CPU THINKING ...", 0xFFFFD060)
+            self.text(p, mid - 40, 32, "CPU THINKING ...", 0xFFFFD060)
         if gm.message:
-            self.text(p, mid - len(gm.message) * 3, 40, gm.message, 0xFFFFE040)
-            self.text(p, mid - 50, 50, "N = new round now", 0xFFC0C0C0)
+            self.text(p, mid - len(gm.message) * 3, 46, gm.message, 0xFFFFE040)
+            self.text(p, mid - 55, 58, "N = new round now", 0xFFC0C0C0)
 
 def main(argv=None):
     argv = sys.argv if argv is None else argv

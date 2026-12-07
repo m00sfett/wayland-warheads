@@ -10,8 +10,8 @@ from warheads import game as g  # noqa: E402
 
 class GameTest(unittest.TestCase):
     def test_terrain_in_bounds(self):
-        hs = g.generate_terrain(1024, random.Random(1))
-        self.assertEqual(len(hs), 1024)
+        hs = g.generate_terrain(1536, random.Random(1))
+        self.assertEqual(len(hs), 1536)
         self.assertTrue(all(8 <= h <= 85 for h in hs))
 
     def test_crater_lowers_ground(self):
@@ -30,7 +30,7 @@ class GameTest(unittest.TestCase):
     def test_ai_perfect_aim_hits(self):
         hits = 0
         for seed in range(8):
-            gm = g.Game(1024, random.Random(seed))
+            gm = g.Game(1536, random.Random(seed))
             a, b = gm.tanks
             start = time.perf_counter()
             ang, pw, miss = g.best_shot(a, b, gm.wind, gm.heights, gm.tanks)
@@ -39,7 +39,7 @@ class GameTest(unittest.TestCase):
         self.assertGreaterEqual(hits, 6)
 
     def test_demo_round_finishes(self):
-        gm = g.Game(1024, random.Random(3), demo=True)
+        gm = g.Game(1536, random.Random(3), demo=True)
         for _ in range(60 * 600):  # ten simulated minutes max
             gm.update(g.DT)
             if gm.state == "over":
