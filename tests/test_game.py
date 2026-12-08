@@ -109,6 +109,20 @@ class DriveTest(unittest.TestCase):
             gm._fall(g.DT)
         self.assertEqual(t.y, 40)
 
+    def test_dying_from_a_fall_ends_the_turn(self):
+        wd = flat_world()
+        wd.mat[0:60, 230:] = g.AIR
+        wd.mat[0:2, 230:] = g.DIRT
+        gm, t = self.game_on(wd)
+        t.hp = 5
+        self.drive(gm, 1, 200)
+        for _ in range(90):
+            gm.update(g.DT)
+        self.assertFalse(t.alive)
+        self.assertNotEqual(gm.state, "aim")
+        gm.fire()
+        self.assertFalse(gm.projectiles)
+
     def test_lost_key_release_does_not_block_driving(self):
         c = g.Controls()
         c.press("drive_left")      # its release never arrives
@@ -161,6 +175,22 @@ class WeaponTest(unittest.TestCase):
         self.assertLess(t.hp, hp)
         self.assertLess(gm.tanks[1 - gm.tanks.index(t)].hp, 100)  # it hits you too
 
+    def test_nothing_floats_after_an_explosion(self):
+        gm = self.setup()
+        wd = gm.world
+        x = int(wd.w * 0.5)
+        top = wd.surface(x)
+        gm.state = "flying"
+        gm.explode(x, top - 25, g.WEAPONS[3])          # buried blast leaves an overhang
+        for _ in range(60 * 10):
+            gm.update(g.DT)
+            if gm.collapse is None and gm.state != "flying":
+                break
+        cols = wd.mat[:, x - 30:x + 30] != g.AIR
+        below_air = cols[1:] & ~cols[:-1]                # solid pixel with air right under it
+        self.assertFalse(below_air.any())
+        self.assertLess(wd.surface(x), top)
+
     def test_unlock_by_rounds_and_wins(self):
         gm = g.Game(1200, 600, random.Random(3))
         t = gm.tanks[0]
@@ -182,6 +212,7 @@ class WeaponTest(unittest.TestCase):
         while gm.projectiles:
             gm._fly(g.DT)
         self.assertGreater(len(gm.active.ghosts[0]), 10)
+        self.assertEqual(gm.active.ghost_wind, gm.wind)
 
 
 class FlightTest(unittest.TestCase):

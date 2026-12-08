@@ -101,6 +101,7 @@ class Tank:
     shots: int = 0
     ammo: list = field(default_factory=lambda: [w.ammo for w in WEAPONS])
     ghosts: list = field(default_factory=list)   # trails of the last volley
+    ghost_wind: float = 0.0                      # wind when that volley was fired
     smoke_t: float = 0.0
 
     @property
@@ -144,6 +145,7 @@ class Effect:
     t: float = 0.0
     shake: float = 0.0       # screen px peak
     blocking: bool = True
+    style: str = ""           # weapon kind for blasts
 
 
 def generate_heights(w, h, terrain, rng):
@@ -397,6 +399,7 @@ class Game:
         self.score = [0, 0]
         self.round_no = 0
         self.events = []     # (name, value) sound cues for the frontend, drained by it
+        self.driving = False
         self.new_round()
 
     # --- setup -------------------------------------------------------
@@ -514,14 +517,17 @@ class Game:
                 return
 
     def fire(self):
-        if self.state != "aim":
-            return
         t = self.active
+        if self.state != "aim" or not t.alive:
+            return
+        if not self.usable(t, t.weapon):
+            t.weapon = 1
         w = WEAPONS[t.weapon]
         if t.ammo[t.weapon] > 0:
             t.ammo[t.weapon] -= 1
         t.shots += 1
         t.ghosts = []
+        t.ghost_wind = self.wind
         offs = [(i - (w.count - 1) / 2) * w.spread for i in range(w.count)]
         self.projectiles = [self.world.launch(t, weapon=w, spread=o) for o in offs]
         mx, my = self.world.muzzle(t)
@@ -529,7 +535,7 @@ class Game:
         for _ in range(8):
             self._particle(mx, my, self.rng.uniform(-12, 12), self.rng.uniform(4, 22), 1.2,
                            0xFF9A9A9A, "smoke", self.rng.uniform(4, 9))
-        self.events.append(("fire", w.kind))
+        self.events.append(("fire", t.weapon))
         self.state = "flying"
 
     def drive(self, direction, dt):
@@ -575,6 +581,8 @@ class Game:
         self._particles(dt)
         self._collapse()
         settled = self._fall(dt)
+        if self.state == "aim" and not t.alive:
+            self.state = "flying"     # died while driving (fall damage): end the turn normally
         busy = self.projectiles or self.timers or self.collapse or any(e.blocking for e in self.effects)
         if self.state == "flying" and not busy and settled:
             self._end_turn()
@@ -636,13 +644,21 @@ class Game:
         if len(self.particles) < MAX_PARTICLES or kind == "text":
             self.particles.append(Particle(x, y, vx, vy, life, color, kind, size, text))
 
+    def loosen(self, x0, x1, dust=False):
+        """Let everything in columns x0..x1 that has nothing below it fall down."""
+        c = self.collapse
+        if c is None:
+            self.collapse = {"x0": x0, "x1": x1, "t": 0.0, "dust": dust}
+        else:
+            c.update(x0=min(c["x0"], x0), x1=max(c["x1"], x1), t=0.0, dust=c["dust"] or dust)
+
     def _collapse(self):
         c = self.collapse
         if c is None:
             return
         c["t"] += DT
         moved = self.world.settle(c["x0"], c["x1"], self.tanks, passes=2 if self.world.scale == 1 else 1)
-        if c["t"] > 0.2 and self.rng.random() < 0.5:
+        if c["dust"] and c["t"] > 0.2 and self.rng.random() < 0.5:
             x = self.rng.uniform(c["x0"], c["x1"])
             self._particle(x, self.world.surface(x) + 1, self.rng.uniform(-6, 6), self.rng.uniform(2, 10),
                            1.6, 0xFF9A7A55, "dust", self.rng.uniform(6, 12))
@@ -718,9 +734,12 @@ class Game:
             wd.crater(x, y, r, scorch=0.3)
             self.timers.append([1.6, lambda: self._ash(x)])
         else:
-            self.effects.append(Effect("blast", x, y, r, 0.35 + r * wd.scale / 120, shake=weapon.shake))
+            style = "big" if weapon.radius >= 28 else weapon.kind
+            self.effects.append(Effect("blast", x, y, r, 0.35 + r * wd.scale / 120, shake=weapon.shake,
+                                       style=style))
             wd.crater(x, y, r)
-        self.events.append(("nuke", 1.0) if weapon.kind == "nuke" else ("boom", min(1.0, weapon.radius / 30)))
+        self.loosen(x - r - 2, x + r + 3)
+        self.events.append(("nuke", 1.0) if weapon.kind == "nuke" else ("boom", WEAPONS.index(weapon)))
         self._debris(x, y, int(min(120, weapon.radius * 2.2)), [0xFF8A5A2B, 0xFF6B4220, 0xFF4E8F2E, 0xFFFFC040])
         for _ in range(int(min(40, 4 + weapon.radius / 3))):
             self._particle(x + self.rng.uniform(-r, r) * 0.6, y + self.rng.uniform(0, r) * 0.5,
@@ -750,9 +769,7 @@ class Game:
         if direct is not None:
             self.hurt(direct, weapon.damage)
 
-        def start():
-            self.collapse = {"x0": x0, "x1": x1, "t": 0.0}
-        self.timers.append([0.55, start])
+        self.timers.append([0.55, lambda: self.loosen(x0, x1, dust=True)])
 
     def _ash(self, x):
         wd = self.world
