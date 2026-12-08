@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = 3
+VERSION = 4
 RATE = 44100
 
 
@@ -220,7 +220,36 @@ def nuke(rng):
     return _master(out, peak=0.97, drive=1.3)
 
 
+def alarm(rng):
+    """Two-tone warning as the nuke is armed."""
+    out = []
+    for f in (880, 660, 880, 660):
+        t = _t(0.12)
+        out.append((np.sign(np.sin(2 * np.pi * f * t)) * 0.4 + np.sin(2 * np.pi * f * t) * 0.6)
+                   * _env(len(t), 0.004, 0.1, 0.6))
+    return _master(_band(np.concatenate(out), 0, 3500), peak=0.45)
+
+
+def shield(rng):
+    """Interceptors coming online: a rising hum."""
+    sec = 0.5
+    n = int(sec * RATE)
+    return _master((_sweep(220, 660, sec, 1.5) + 0.3 * _sweep(440, 1320, sec, 1.5)) * _env(n, 0.05, 0.3), peak=0.4)
+
+
+def intercept(rng):
+    """Interceptor launch hiss and a sharp crack in the air."""
+    sec = 0.4
+    n = int(sec * RATE)
+    hiss = _band(_noise(sec, rng), 1500, 7000) * _env(n, 0.005, 0.08) * 0.5
+    crack = _fit(boom(0.08, rng), n)
+    return _master(hiss + crack, peak=0.7)
+
+
 SOUNDS = {
+    "arm": alarm,
+    "shield": shield,
+    "intercept": intercept,
     "fire_mini": lambda r: fire("mini", r),
     "fire_shell": lambda r: fire("shell", r),
     "fire_quake": lambda r: fire("quake", r),

@@ -50,12 +50,24 @@ WEAPON_LOOK = ((QColor(190, 225, 255, 170), QColor(150, 210, 255), 3),     # Min
                (QColor(200, 170, 120, 190), QColor(160, 210, 90), 6),      # Quake
                (QColor(200, 170, 120, 190), QColor(160, 210, 90), 8),      # Quake L
                (QColor(255, 120, 230, 200), QColor(255, 90, 220), 3),      # Laser
-               (QColor(255, 90, 70, 210), QColor(255, 60, 40), 8))         # Nuke
+               (QColor(255, 90, 70, 210), QColor(255, 60, 40), 8),         # Nuke
+               (QColor(154, 208, 255, 200), QColor(154, 208, 255), 3))     # Interceptors (never fly)
 FIRE_SFX = ("fire_mini", "fire_shell", "fire_triple", "fire_heavy", "fire_quake", "fire_quake", "fire_laser",
-            "fire_nuke")
-BOOM_SFX = ("boom_mini", "boom_m", "boom_s", "boom_l", "boom_m", "boom_m", "boom_mini", "boom_l")
-FLY = ("fly_mini", "fly_shell", "fly_triple", "fly_heavy", "fly_quake", "fly_quake", "fly_mini", "fly_nuke")
-WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake", "Quake L", "Laser", "Nuke")
+            "fire_nuke", "shield")
+BOOM_SFX = ("boom_mini", "boom_m", "boom_s", "boom_l", "boom_m", "boom_m", "boom_mini", "boom_l", "boom_mini")
+FLY = ("fly_mini", "fly_shell", "fly_triple", "fly_heavy", "fly_quake", "fly_quake", "fly_mini", "fly_nuke",
+       "fly_mini")
+WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake", "Quake L", "Laser", "Nuke", "Intercept")
+def wind_range(lo, hi):
+    """Possible wind next turn cycle, in the HUD's 0-10 scale with arrows for the direction."""
+    a, b = (f"{abs(w) / g.S_WIND * 10:.1f}" for w in (lo, hi))
+    if lo >= 0:
+        return f"next {a}–{b} →"
+    if hi <= 0:
+        return f"next ← {b}–{a}"
+    return f"next ←{a} … {b}→"
+
+
 KIND_LABELS = {"human": "Human", "rookie": "Rookie", "normal": "Normal", "hard": "Hard", "veteran": "Veteran",
                "ace": "Ace", "off": "Off"}
 LABELS = {
@@ -736,6 +748,8 @@ class GameView(QQuickPaintedItem):
                 self.sound.play(BOOM_SFX[val])
             elif name == "nuke":
                 self.sound.play("nuke")
+            elif name in ("arm", "shield", "intercept"):
+                self.sound.play(name)
             elif name == "quake":
                 self.sound.play("quake_l" if val >= 0.6 else "quake_s")
             elif name == "thud":
@@ -801,8 +815,10 @@ class GameView(QQuickPaintedItem):
                 need = f"{w.unlock // 2} win" + ("s" if w.unlock // 2 > 1 else "")
             else:
                 need = f"Round {w.unlock}"
-            weapons.append({"key": str(i + 1), "name": WEAPON_SHORT[i], "locked": locked, "need": need,
-                            "ammo": "∞" if ammo < 0 else str(ammo), "empty": ammo == 0})
+            armed = i == g.NUKE and me.armed is not None
+            weapons.append({"key": str(i + 1), "name": "Launch" if armed else WEAPON_SHORT[i], "locked": locked,
+                            "need": need, "ammo": "armed" if armed else "∞" if ammo < 0 else str(ammo),
+                            "empty": ammo == 0 and not armed})
         full = self._settings["effects"] == "full"
         amp = gm.shake() if full else 0.0
         flash = 0.0
@@ -827,6 +843,7 @@ class GameView(QQuickPaintedItem):
             "fuel": max(0.0, me.fuel / (g.S_FUEL / wd.scale)),
             "weapon": me.weapon, "weapons": weapons,
             "wind": gm.wind / g.S_WIND, "windText": f"{abs(gm.wind) / g.S_WIND * 10:.1f}",
+            "windNext": wind_range(max(-g.S_WIND, gm.wind - g.WIND_STEP), min(g.S_WIND, gm.wind + g.WIND_STEP)),
             "round": gm.round_no,
             "message": gm.message or gm.banner,
             "over": gm.state == "over",
@@ -1006,6 +1023,27 @@ class GameView(QQuickPaintedItem):
         hpc = body if t.hp > 30 else QColor(255, 176, 56)
         p.setBrush(hpc)
         p.drawRoundedRect(QRectF(cx - bw / 2, top, max(2.0, bw * t.hp / 100), 4), 2, 2)
+        if t.shield:     # interceptors up: faint dome
+            r = (wd.half + 10) * s
+            pulse = 0.5 + 0.5 * math.sin(self.time * 4)
+            p.setBrush(QColor(154, 208, 255, int(25 + 25 * pulse)))
+            dome = QRectF(cx - r, base - y * s - r, 2 * r, 2 * r)
+            p.setPen(QPen(QColor(0, 0, 0, 60), 3.5))
+            p.drawChord(dome, 0, 180 * 16)
+            p.setPen(QPen(QColor(154, 208, 255, int(150 + 80 * pulse)), 1.8, Qt.DashLine))
+            p.drawChord(dome, 0, 180 * 16)
+            p.setPen(Qt.NoPen)
+        if t.armed:      # warning for everyone: something big is coming, from here
+            lit = int(self.time * 3) % 2 == 0
+            p.setFont(self.font)
+            txt = "☢ ARMED"
+            tw = p.fontMetrics().horizontalAdvance(txt) + 14
+            box = QRectF(cx - tw / 2, top - 40, tw, 20)
+            p.setBrush(QColor(200, 30, 20, 220) if lit else QColor(60, 10, 8, 200))
+            p.drawRoundedRect(box, 4, 4)
+            p.setPen(QColor(255, 236, 200))
+            p.drawText(box, Qt.AlignCenter, txt)
+            p.setPen(Qt.NoPen)
         if t is gm.active and gm.state == "aim":
             bob = 3 * math.sin(self.time * 5)
             p.setBrush(QColor(255, 210, 90))
@@ -1065,6 +1103,16 @@ class GameView(QQuickPaintedItem):
                 grad.setColorAt(1, QColor(255, 40, 200, 0))
                 p.setBrush(grad)
                 p.drawEllipse(pt, r, r)
+            return
+        if e.kind == "intercept":    # interceptor streak from the tank to the shell it caught
+            a, b = QPointF(x, y), QPointF(e.x2 * s, self.height() - e.y2 * s)
+            head = min(1.0, k * 4)
+            tip = a + (b - a) * head
+            pen = QPen(QColor(220, 235, 255, int(220 * (1 - k))), 2)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            p.drawLine(a, tip)
+            p.setPen(Qt.NoPen)
             return
         if e.kind == "blast":
             r = e.r * s * (0.35 + 0.65 * (1 - (1 - min(1.0, k * 1.6)) ** 3)) * 1.15

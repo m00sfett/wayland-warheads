@@ -657,6 +657,8 @@ class Game:
             self.cpu_plan = self.plan_cpu_shot(t)
         elif self.humans > 1:
             self.banner, self.banner_t = f"{t.name}, your turn", 1.6
+        if t.armed and not t.cpu:
+            self.banner, self.banner_t = f"{t.name}: nuke armed, Fire launches it", 2.2
 
     def pick_target(self, me):
         foes = [t for t in self.tanks if t is not me and t.alive]

@@ -283,6 +283,13 @@ Window {
                             font.features: { "tnum": 1 }
                         }
                     }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: win.hud.windNext || ""
+                        color: win.inkSoft
+                        font.family: uiFont; font.pixelSize: 10; font.weight: Font.DemiBold
+                        font.features: { "tnum": 1 }
+                    }
                 }
 
                 Column {
@@ -902,10 +909,10 @@ Window {
                     Text {
                         topPadding: 10
                         text: view.menuPage === "controls"
-                              ? "↑ ↓ choose   Enter add key   Backspace remove last   Esc back   Shift aims faster   Esc and 1–8 are fixed"
+                              ? "↑ ↓ choose   Enter add key   Backspace remove last   Esc back   Shift aims faster   Esc and 1–9 are fixed"
                               : view.menuPage === "players"
                               ? "↑ ↓ choose   ← → Human, CPU skill or Off   Enter rename   Changes start with a new match   Esc back"
-                              : "↑ ↓ choose   ← → change   Enter confirm   1–8 or Tab weapons   Esc close"
+                              : "↑ ↓ choose   ← → change   Enter confirm   1–9 or Tab weapons   Esc close"
                         color: win.inkSoft
                         font.family: uiFont; font.pixelSize: 12
                     }
