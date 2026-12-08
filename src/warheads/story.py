@@ -133,12 +133,14 @@ class Story(Game):
         self.scrap, self.up = p["scrap"], dict(p["up"])
         self.lineup, self.match_teams, self.round_no = [], "off", 0
         self.new_round()
+        if p["shop"]:
+            self.card = self._workshop()     # quit in the workshop: it waits there
 
     def pending_setup(self, players, teams):
         return False
 
-    def _save(self):
-        self.opts["story"] = p = {"chapter": self.chapter, "scrap": self.scrap, "up": dict(self.up)}
+    def _save(self, shop=False):
+        self.opts["story"] = p = {"chapter": self.chapter, "scrap": self.scrap, "up": dict(self.up), "shop": shop}
         self.events.append(("save", p))
 
     @property
@@ -174,7 +176,8 @@ class Story(Game):
         w, h = self.view_w * ch["screens"], self.sh // s
         self.world = wd = World(w, h, s, "vanish")
         hs = generate_heights(w, h, ch["terrain"], r, span=ch["screens"])
-        hs[:int(self.S(160))] = hs[int(self.S(160))]          # a flat start to roll in on
+        start = min(w - 1, int(self.S(160)))
+        hs[:start] = hs[start]          # a flat start to roll in on
         self.props, self.items = [], []
         for f, width in ch.get("gaps", ()):     # a gap in a plateau, a tree beside it to fell across
             c, half, rim = int(f * w), int(self.S(width) / 2), int(self.S(150))
@@ -194,6 +197,7 @@ class Story(Game):
         me.speed = 1 + 0.15 * self.up["engine"]
         me.grip = 0.5 + 0.15 * self.up["plow"]
         self.tanks = [me]
+        me.fuel = self.fuel_full(me)
         lvl = self.level
         for k, (kind, f) in enumerate(ch["enemies"]):
             e = ENEMIES[kind]
@@ -282,6 +286,7 @@ class Story(Game):
         elif kind == "won":
             self.card = self._workshop()
         elif kind == "workshop":
+            self._save()
             self.new_round()
         elif kind == "wrecked":
             self.new_round(advance=False)
@@ -299,7 +304,7 @@ class Story(Game):
             return False
         self.scrap -= UPGRADE_COST[lv]
         self.up[key] = lv + 1
-        self._save()
+        self._save(shop=True)
         self.events.append(("buy", 1.0))
         self.card = self._workshop()
         return True
@@ -318,7 +323,7 @@ class Story(Game):
         last = self.chapter == len(CHAPTERS) - 1
         self.scrap += 4
         self.chapter = 0 if last else self.chapter + 1
-        self._save()
+        self._save(shop=not last)
         self.state = "card"
         self.events.append(("chapter", True))
         if last:
@@ -554,7 +559,8 @@ class Story(Game):
         """Standing props stop shells like the ground does."""
         # shortcut: shells are checked once per step (up to 14 screen px), so thin props get a wider box
         half = [max(p.w, self.S(8)) for p in self.props]
-        self.world.boxes = [(p.x - w, p.y, p.x + w, p.y + p.h) for p, w in zip(self.props, half) if p.fall < 0]
+        self.world.boxes = [(p.x - w, p.y, p.x + w, p.y + p.h + self.S(8)) for p, w in zip(self.props, half)
+                            if p.fall < 0]
 
     def _obstacle(self, t, nx, ny, d):
         wd = self.world

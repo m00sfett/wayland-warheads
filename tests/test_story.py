@@ -22,6 +22,12 @@ def story(chapter=0, seed=1, **opts):
     return Story(1200, 600, random.Random(seed), settings={"snow": "off", "story": {"chapter": chapter}, **opts})
 
 
+class FuelTest(unittest.TestCase):
+    def test_a_bigger_tank_is_full_on_the_start_card(self):
+        gm = Story(1200, 600, random.Random(1), settings={"snow": "off", "story": {"up": {"tank": 3}}})
+        self.assertEqual(gm.player.fuel, gm.fuel_full(gm.player))
+
+
 def flat(gm, ground=60, enemies=()):
     """Swap the chapter's field for a flat one: the player at x=100, the given enemies at (x, kind),
     the others far off and out of sight behind a wall."""
@@ -302,7 +308,9 @@ class StoryTest(unittest.TestCase):
         me.x = gm.exit_x + 1
         run(gm, 1)
         self.assertEqual(gm.card["kind"], "won")
-        self.assertIn(("save", {"chapter": 1, "scrap": 8, "up": gm.up}), gm.events)
+        self.assertIn(("save", {"chapter": 1, "scrap": 8, "up": gm.up, "shop": True}), gm.events)
+        again = story(seed=2, story=gm.opts["story"])     # quit in the workshop and come back
+        self.assertEqual(again.card["kind"], "workshop")
         gm.card_confirm()
         self.assertEqual(gm.card["kind"], "workshop")
         self.assertTrue(gm.buy(0))
@@ -352,7 +360,7 @@ class StoryTest(unittest.TestCase):
     def test_saved_progress_is_validated(self):
         self.assertEqual(clean_story({"chapter": 99, "scrap": -5, "up": {"engine": 7, "armor": "x"}}),
                          {"chapter": len(CHAPTERS) - 1, "scrap": 0,
-                          "up": {"engine": 3, "armor": 0, "tank": 0, "plow": 0}})
+                          "up": {"engine": 3, "armor": 0, "tank": 0, "plow": 0}, "shop": False})
         self.assertEqual(clean_story("junk")["chapter"], 0)
         s = clean_settings({"mode": "story", "story_level": "nightmare"})
         self.assertEqual((s["mode"], s["story_level"]), ("story", "medium"))

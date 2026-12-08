@@ -14,7 +14,7 @@ STORY_LEVELS = {"easy": {"cpu": "rookie", "hp": 0.75, "taken": 0.7, "heal": 50},
 STORY_UPGRADES = ("engine", "armor", "tank", "plow")
 STORY_CHAPTERS = 6
 UPGRADE_MAX = 3
-DEFAULT_STORY = {"chapter": 0, "scrap": 0, "up": {k: 0 for k in STORY_UPGRADES}}
+DEFAULT_STORY = {"chapter": 0, "scrap": 0, "up": {k: 0 for k in STORY_UPGRADES}, "shop": False}
 COLORS = (0xFF5CE65C, 0xFFF05050, 0xFF58A8FF, 0xFFE8C440)
 NAME_LEN = 10
 DEFAULTS = {"players": DEFAULT_PLAYERS, "terrain": "hills", "pixel": 1, "unlock": "rounds",
@@ -76,7 +76,7 @@ def clean_story(raw):
     raw = raw if isinstance(raw, dict) else {}
     up = raw.get("up") if isinstance(raw.get("up"), dict) else {}
     return {"chapter": _count(raw.get("chapter"), STORY_CHAPTERS - 1), "scrap": _count(raw.get("scrap"), 9999),
-            "up": {k: _count(up.get(k), UPGRADE_MAX) for k in STORY_UPGRADES}}
+            "up": {k: _count(up.get(k), UPGRADE_MAX) for k in STORY_UPGRADES}, "shop": raw.get("shop") is True}
 
 
 def clean_settings(raw):
