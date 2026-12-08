@@ -8,6 +8,10 @@
   unlock weapons early.
 - CPUs check every shell of their shot against their own tank too, not only against teammates: the
   outer shells of a Triple Shot and aim noise no longer land on the shooter itself.
+- Snowflakes are drawn in one call per frame instead of one per flake.
+- Internal: the code is split into modules (world, weapons, snow, cpu, combat, controls, settings,
+  render, sound, panel) and the QML into components (HUD, options pages, quit dialog); the tests
+  are sorted by topic. No change in how the game plays.
 
 ## 0.3.0 — 2026-12-08 (beta)
 
