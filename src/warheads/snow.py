@@ -224,17 +224,18 @@ class Snow:
         above the barrel line in front of the hull is thrown ahead. Returns False when the barrel
         tip sits in solid ground (dug in), which stops the tank."""
         wd = self.gm.world
-        if (t.angle if d > 0 else 180 - t.angle) > 0:
+        if (t.angle if d > 0 else 180 - t.angle) >= 0:
             return True
         px, py = t.x, t.y + wd.pivot
         mx, my = wd.muzzle(t)
         if wd.solid(mx, my) and (my < 0 or wd.mat[int(my), int(mx)] not in SNOWY):
             return False
-        c0, c1 = sorted((int(px + d * wd.half), int(mx)))
+        lo, hi = sorted((px + d * wd.half, mx))
+        c0, c1 = math.ceil(lo - 0.5), math.floor(hi - 0.5)     # columns whose centre lies under the blade
         k = (my - py) / (mx - px)
         cnt = 0
         for c in range(max(0, c0), min(wd.w, c1 + 1)):
-            col = wd.mat[max(0, int(py + (c - px) * k)):, c]
+            col = wd.mat[max(0, int(py + (c + 0.5 - px) * k)):, c]
             m = np.isin(col, SNOWY)
             if m.any():
                 cnt += int(m.sum())
@@ -245,6 +246,19 @@ class Snow:
             self.add(np.full(n, mx), np.full(n, my + 1.0), d * self.rng.uniform(60, 160, n) / wd.scale,
                      self.rng.uniform(40, 120, n) / wd.scale)
         return True
+
+    def dig(self, c0, c1, lim):
+        """Tracks blocked by snow shove all of it off columns c0..c1-1, if its top is at or below
+        `lim`. Returns True if any was moved."""
+        wd = self.gm.world
+        dug = False
+        for c in range(max(0, c0), min(wd.w, c1)):
+            top = wd.surface(c)
+            if 0 < top <= lim and wd.mat[top - 1, c] in SNOWY:
+                wd.mat[top - self._depth(c, top):top, c] = AIR
+                self._mark(c)
+                dug = True
+        return dug
 
     def press(self, x, lim):
         """Tracks at x flatten the snow under the hull to a third, packed hard; only snow whose top

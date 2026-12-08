@@ -45,6 +45,7 @@ class Tank:
     armed: tuple | None = None   # (angle, power) of a nuke prepared last turn
     shield: bool = False         # interceptors up until the own next turn
     vx: float = 0.0          # driving speed, game px/s
+    bogged: bool = False     # the tracks pressed snow on the last pixel
     vy: float = 0.0
     fall_from: float | None = None
     shots: int = 0

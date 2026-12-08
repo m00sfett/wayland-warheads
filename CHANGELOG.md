@@ -9,8 +9,6 @@
   tank and costs a little fuel. Only a drift higher than the tank stops it.
 - The barrel plows: aim it below the horizon towards where you drive and it throws the snow above
   it out of the way. On a rise its tip can dig into the ground and stop the tank until you raise it.
-- Driving moves one pixel at a time, so how high a tank can climb no longer depends on the frame
-  rate or pixel level.
 
 ## 0.3.1 — 2026-12-08
 

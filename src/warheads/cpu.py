@@ -250,5 +250,6 @@ class CpuPlayer:
             return 0
         if abs(o.x - d["x"]) >= d["reach"]:
             del self.dodges[id(o)]
+            o.vx = 0.0     # safe: stop here instead of rolling on (maybe off a ledge)
             return 0
         return d["dir"]

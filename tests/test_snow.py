@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from warheads.game import Game  # noqa: E402
 from warheads.weapons import SHELL, WEAPONS  # noqa: E402
-from warheads.world import DIRT, DT, PACKED, SLUSH, SNOW, SNOWY  # noqa: E402
+from warheads.world import AIR, DIRT, DT, PACKED, SLUSH, SNOW, SNOWY  # noqa: E402
 from helpers import flat_world  # noqa: E402
 
 
@@ -96,6 +96,40 @@ class SnowTest(unittest.TestCase):
             bare.drive(1, DT)
         self.assertLess(t.x, bt.x - 20)          # the snow held it back
 
+    def test_snow_on_a_step_does_not_block_more_than_the_bare_step(self):
+        for scale in (1, 2):
+            gm = self.game()
+            gm.world = wd = flat_world(scale=scale)
+            wd.mat[60:60 + wd.climb, 240:] = DIRT
+            wd.mat[60 + wd.climb:60 + wd.th, 240:] = SNOW      # snow up to the hull top
+            t = gm.active
+            t.cpu, t.x, t.y, t.fuel, t.angle = False, 240 - wd.half - 1, 60, 1e9, 60   # no run-up
+            gm.state = "aim"
+            for _ in range(240):
+                gm.drive(1, DT)
+            self.assertGreater(t.x, 260, scale)
+
+    def test_snow_holds_the_speed_down_from_the_start(self):
+        gm, wd, t = self.drift(3)
+        t.x = 240 + wd.half + 2                 # already in the snow
+        x0 = t.x
+        for _ in range(60):
+            gm.drive(1, DT)
+        self.assertLess(t.x - x0, 60 * 0.5 + 1)
+
+    def test_plow_cuts_mirrored_on_mirrored_ground(self):
+        cuts = []
+        for d, angle in ((1, -15), (-1, 195)):
+            gm = self.game()
+            gm.world = wd = flat_world(w=601)
+            wd.mat[60:90, :] = SNOW
+            t = gm.active
+            t.x, t.y, t.angle = 300.5, 60, angle
+            self.assertTrue(gm.snow.plow(t, d))
+            cuts.append(wd.mat == AIR)
+        self.assertTrue(cuts[0].any())
+        self.assertTrue((cuts[0] == cuts[1][:, ::-1]).all())
+
     def test_snow_above_the_hull_blocks_without_the_plow(self):
         gm, wd, t = self.drift(30)
         for _ in range(240):
@@ -103,7 +137,7 @@ class SnowTest(unittest.TestCase):
         self.assertLess(t.x, 240 - wd.half + 1)
 
     def test_lowered_barrel_plows_a_way_through(self):
-        for angle in (-15, 0):
+        for angle in (-15, -1):
             gm, wd, t = self.drift(30, angle)
             flakes = len(gm.snow.x)
             for _ in range(240):

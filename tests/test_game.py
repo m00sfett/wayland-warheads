@@ -61,6 +61,14 @@ class DriveTest(unittest.TestCase):
             self.assertEqual(t.y, 60 + wd.climb_run, scale)
             self.assertGreater(t.x, 260, scale)
 
+    def test_map_edge_costs_only_the_distance_driven(self):
+        wd = flat_world()
+        gm, t = self.game_on(wd)
+        t.x, t.vx = wd.w - wd.half - 1.1, 60.0
+        gm.drive(1, DT)
+        self.assertEqual(t.x, wd.w - wd.half - 1)
+        self.assertAlmostEqual(1000 - t.fuel, 0.1)
+
     def test_speeds_up_and_rolls_out(self):
         gm, t = self.game_on(flat_world())
         gm.drive(1, DT)
@@ -365,6 +373,14 @@ class MultiTest(unittest.TestCase):
                 gm.update(DT)
             moved += b.x != x0
         self.assertGreaterEqual(moved, 6)                     # ace reacts most of the time
+
+    def test_cpu_stops_once_its_dodge_is_safe(self):
+        gm, wd = self.game(2, ["human", "ace"])
+        b = gm.tanks[1]
+        b.vx = 60.0
+        gm.dodges[id(b)] = {"dir": 1, "wait": 0, "x": b.x - 100, "reach": 50}
+        self.assertEqual(gm._cpu_dodge(b, DT), 0)
+        self.assertEqual(b.vx, 0)
 
     def test_turns_skip_the_dead(self):
         gm, wd = self.game(3)
