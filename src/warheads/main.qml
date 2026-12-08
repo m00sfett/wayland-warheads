@@ -424,7 +424,7 @@ Window {
                     Item {
                         width: parent.width; height: 34
                         Text {
-                            text: "Options"
+                            text: view.menuPage === "controls" ? "Controls" : "Options"
                             color: win.ink
                             font.family: uiFont; font.pixelSize: 22; font.weight: Font.DemiBold
                         }
@@ -438,13 +438,13 @@ Window {
                     }
 
                     Repeater {
-                        model: view.menuModel
+                        model: view.menuPage === "main" ? view.menuModel : []
                         delegate: Rectangle {
                             id: row
                             required property var modelData
                             required property int index
                             readonly property bool current: view.menuRow === index
-                            readonly property bool isAction: modelData.key === "new" || modelData.key === "quit"
+                            readonly property bool isAction: ["new", "quit", "controls"].indexOf(modelData.key) >= 0
                             width: col.width
                             height: 40
                             radius: 7
@@ -457,6 +457,7 @@ Window {
                                 onClicked: {
                                     if (row.modelData.key === "new") view.newMatch()
                                     else if (row.modelData.key === "quit") view.quit()
+                                    else if (row.modelData.key === "controls") view.openControls()
                                 }
                                 cursorShape: row.isAction ? Qt.PointingHandCursor : Qt.ArrowCursor
                             }
@@ -589,9 +590,152 @@ Window {
                         }
                     }
 
+                    // ------------------------------------------------ controls page
+                    Repeater {
+                        model: view.menuPage === "controls" ? view.controlsModel : []
+                        delegate: Rectangle {
+                            id: crow
+                            required property var modelData
+                            required property int index
+                            readonly property bool current: view.controlsRow === index
+                            readonly property bool grabbing: view.capturing === modelData.action
+                            width: col.width
+                            height: 36
+                            radius: 7
+                            color: current ? win.well : "transparent"
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onEntered: view.setControlsRow(crow.index)
+                            }
+                            Text {
+                                x: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: crow.modelData.label
+                                color: crow.current ? win.amber : win.inkSoft
+                                font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
+                            }
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 4
+                                Repeater {
+                                    model: crow.modelData.keys
+                                    delegate: Rectangle {
+                                        id: chip
+                                        required property var modelData
+                                        height: 28; radius: 6
+                                        width: chipText.implicitWidth + 40
+                                        color: chipMouse.containsMouse ? win.wellHover : "#22180f"
+                                        border.color: win.seam
+                                        Text {
+                                            id: chipText
+                                            x: 11
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: chip.modelData.name
+                                            color: win.ink
+                                            font.family: uiFont; font.pixelSize: 14; font.weight: Font.DemiBold
+                                        }
+                                        Item {   // remove cross
+                                            anchors.right: parent.right; anchors.rightMargin: 9
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 10; height: 10
+                                            opacity: chipMouse.containsMouse ? 1 : 0.55
+                                            Rectangle { anchors.centerIn: parent; width: 12; height: 1.6; radius: 1; rotation: 45; color: win.inkSoft }
+                                            Rectangle { anchors.centerIn: parent; width: 12; height: 1.6; radius: 1; rotation: -45; color: win.inkSoft }
+                                        }
+                                        MouseArea {
+                                            id: chipMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onEntered: view.setControlsRow(crow.index)
+                                            onClicked: view.removeKey(crow.modelData.action, chip.modelData.code)
+                                        }
+                                    }
+                                }
+                                Rectangle {   // add / waiting for a key
+                                    height: 28; radius: 6
+                                    width: addText.implicitWidth + 22
+                                    color: crow.grabbing ? win.amber : (addMouse.containsMouse ? win.wellHover : "transparent")
+                                    border.color: crow.grabbing ? win.amber : win.seam
+                                    Text {
+                                        id: addText
+                                        anchors.centerIn: parent
+                                        text: crow.grabbing ? "Press a key · Esc cancels" : "Add key"
+                                        color: crow.grabbing ? win.bedrock : win.inkSoft
+                                        font.family: uiFont; font.pixelSize: 14; font.weight: Font.DemiBold
+                                    }
+                                    SequentialAnimation on opacity {
+                                        running: crow.grabbing
+                                        loops: Animation.Infinite
+                                        onRunningChanged: if (!running) parent.opacity = 1
+                                        NumberAnimation { from: 1; to: 0.6; duration: 500; easing.type: Easing.InOutSine }
+                                        NumberAnimation { from: 0.6; to: 1; duration: 500; easing.type: Easing.InOutSine }
+                                    }
+                                    MouseArea {
+                                        id: addMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onEntered: view.setControlsRow(crow.index)
+                                        onClicked: view.startCapture(crow.modelData.action)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Repeater {
+                        model: view.menuPage === "controls" ? [{ label: "Reset to defaults", act: "reset" },
+                                                               { label: "Back", act: "back" }] : []
+                        delegate: Rectangle {
+                            id: arow
+                            required property var modelData
+                            required property int index
+                            readonly property int rowIndex: view.controlsModel.length + index
+                            readonly property bool current: view.controlsRow === rowIndex
+                            width: col.width
+                            height: 36
+                            radius: 7
+                            color: current ? win.well : "transparent"
+                            Text {
+                                x: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: arow.modelData.label
+                                color: arow.current ? win.amber : win.ink
+                                font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
+                            }
+                            Text {
+                                anchors.right: parent.right; anchors.rightMargin: 14
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: arow.current
+                                text: "Enter"
+                                color: win.inkSoft
+                                font.family: uiFont; font.pixelSize: 13
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onEntered: view.setControlsRow(arow.rowIndex)
+                                onClicked: arow.modelData.act === "reset" ? view.resetKeys() : view.closeControls()
+                            }
+                        }
+                    }
+                    Text {
+                        visible: view.menuPage === "controls" && view.keyNote !== ""
+                        topPadding: 6
+                        text: view.keyNote
+                        color: win.amber
+                        font.family: uiFont; font.pixelSize: 13; font.weight: Font.DemiBold
+                    }
+
                     Text {
                         topPadding: 10
-                        text: "↑ ↓ choose   ← → change   Enter confirm   1–8 or Tab weapons   M mute   Q quit"
+                        text: view.menuPage === "controls"
+                              ? "↑ ↓ choose   Enter add key   Backspace remove last   Esc back   Shift aims faster   Esc and 1–7 are fixed"
+                              : "↑ ↓ choose   ← → change   Enter confirm   1–7 or Tab weapons   Esc close"
                         color: win.inkSoft
                         font.family: uiFont; font.pixelSize: 12
                     }

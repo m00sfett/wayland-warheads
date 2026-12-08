@@ -14,7 +14,8 @@ os.environ.setdefault("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell")
 from PySide6.QtCore import (ClassInfo, Property, QElapsedTimer, QObject, QPointF, QRect,  # noqa: E402
                             QRectF, Qt, QTimer, QUrl, Signal, Slot)
 from PySide6.QtDBus import QDBusConnection, QDBusInterface  # noqa: E402
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QImage, QLinearGradient,  # noqa: E402
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QImage, QKeySequence,
+                           QLinearGradient,  # noqa: E402
                            QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient, QRegion)
 from PySide6.QtQml import QmlElement, QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickPaintedItem  # noqa: E402
@@ -46,15 +47,13 @@ WEAPON_LOOK = ((QColor(190, 225, 255, 170), QColor(150, 210, 255), 3),     # Min
                (QColor(255, 232, 170, 190), QColor(255, 236, 170), 5),     # Shell
                (QColor(205, 255, 150, 170), QColor(170, 240, 90), 4),      # Triple Shot
                (QColor(255, 170, 90, 200), QColor(255, 120, 40), 8),       # Big Bertha
-               (QColor(200, 170, 120, 190), QColor(160, 210, 90), 6),      # Quake S
-               (QColor(200, 170, 120, 190), QColor(160, 210, 90), 7),      # Quake M
+               (QColor(200, 170, 120, 190), QColor(160, 210, 90), 6),      # Quake
                (QColor(200, 170, 120, 190), QColor(160, 210, 90), 8),      # Quake L
                (QColor(255, 90, 70, 210), QColor(255, 60, 40), 8))         # Nuke
-FIRE_SFX = ("fire_mini", "fire_shell", "fire_triple", "fire_heavy", "fire_quake", "fire_quake", "fire_quake",
-            "fire_nuke")
-BOOM_SFX = ("boom_mini", "boom_m", "boom_s", "boom_l", "boom_m", "boom_m", "boom_m", "boom_l")
-FLY = ("fly_mini", "fly_shell", "fly_triple", "fly_heavy", "fly_quake", "fly_quake", "fly_quake", "fly_nuke")
-WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake S", "Quake M", "Quake L", "Nuke")
+FIRE_SFX = ("fire_mini", "fire_shell", "fire_triple", "fire_heavy", "fire_quake", "fire_quake", "fire_nuke")
+BOOM_SFX = ("boom_mini", "boom_m", "boom_s", "boom_l", "boom_m", "boom_m", "boom_l")
+FLY = ("fly_mini", "fly_shell", "fly_triple", "fly_heavy", "fly_quake", "fly_quake", "fly_nuke")
+WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake", "Quake L", "Nuke")
 LABELS = {"difficulty": {"rookie": "Rookie", "normal": "Normal", "hard": "Hard", "veteran": "Veteran",
                          "ace": "Ace"},
           "terrain": {"flat": "Flat", "hills": "Hills", "mountains": "Mountains", "insane": "Insane"},
@@ -65,7 +64,17 @@ LABELS = {"difficulty": {"rookie": "Rookie", "normal": "Normal", "hard": "Hard",
           "effects": {"full": "Full", "reduced": "Reduced"}}
 MENU = (("difficulty", "CPU skill"), ("terrain", "Terrain"), ("pixel", "Pixels"), ("unlock", "Unlocks"),
         ("edges", "Side walls"), ("ghost", "Ghost trail"), ("effects", "Effects"), ("volume", "Volume"),
-        ("new", "New match"), ("quit", "Quit game"))
+        ("controls", "Controls"), ("new", "New match"), ("quit", "Quit game"))
+HOLD = {"aim_left": "left", "aim_right": "right", "power_up": "up", "power_down": "down",
+        "drive_left": "drive_left", "drive_right": "drive_right"}   # key-held actions -> Controls
+
+
+def key_name(code):
+    names = {Qt.Key_Return: "Enter", Qt.Key_Enter: "Keypad Enter", Qt.Key_Backtab: "Shift+Tab",
+             Qt.Key_Space: "Space"}
+    if code in names:
+        return names[code]
+    return QKeySequence(code).toString(QKeySequence.PortableText) or f"0x{code:x}"
 NEXT_ROUND = ("terrain", "pixel")
 
 
@@ -286,6 +295,8 @@ class GameView(QQuickPaintedItem):
         self._hud = {}
         self._menu_open = False
         self._menu_row = 0
+        self._page, self._ctrl_row, self._capturing, self._key_note = "main", 0, "", ""
+        self._rebuild_keys()
         self.mask_key = None
         self.tops, self.tops_ver = None, None
         self.frame = 0
@@ -327,9 +338,35 @@ class GameView(QQuickPaintedItem):
         return rows
     menuModel = Property("QVariantList", _get_menu_model, constant=True)
 
+    def _get_menu_page(self):
+        return self._page
+    menuPage = Property(str, _get_menu_page, notify=menuChanged)
+
+    def _get_ctrl_row(self):
+        return self._ctrl_row
+    controlsRow = Property(int, _get_ctrl_row, notify=menuChanged)
+
+    def _get_capturing(self):
+        return self._capturing
+    capturing = Property(str, _get_capturing, notify=menuChanged)
+
+    def _get_key_note(self):
+        return self._key_note
+    keyNote = Property(str, _get_key_note, notify=menuChanged)
+
+    def _get_controls(self):
+        keys = self._settings["keys"]
+        return [{"action": a, "label": label, "keys": [{"code": k, "name": key_name(k)} for k in keys[a]]}
+                for a, label in g.KEY_ACTIONS]
+    controlsModel = Property("QVariantList", _get_controls, notify=settingsChanged)
+
+    def _rebuild_keys(self):
+        self.key_map = {k: a for a, ks in self._settings["keys"].items() for k in ks}
+
     @Slot()
     def toggleMenu(self):
         self._menu_open = not self._menu_open
+        self._page, self._capturing, self._key_note = "main", "", ""
         self.ctl.reset()
         for n in set(FLY):
             self.sound.loop(n, False)
@@ -343,6 +380,53 @@ class GameView(QQuickPaintedItem):
         self._menu_row = max(0, min(len(MENU) - 1, i))
         self.menuChanged.emit()
 
+    @Slot(int)
+    def setControlsRow(self, i):
+        self._ctrl_row = max(0, min(len(g.KEY_ACTIONS) + 1, i))   # actions, reset, back
+        self.menuChanged.emit()
+
+    @Slot()
+    def openControls(self):
+        self._page, self._ctrl_row, self._capturing, self._key_note = "controls", 0, "", ""
+        self.sound.play("click", 0.6)
+        self.menuChanged.emit()
+
+    @Slot()
+    def closeControls(self):
+        self._page, self._capturing, self._key_note = "main", "", ""
+        self.menuChanged.emit()
+
+    @Slot(str)
+    def startCapture(self, action):
+        self._capturing, self._key_note = action, ""
+        self.menuChanged.emit()
+        self.forceActiveFocus()
+
+    @Slot(str, int)
+    def removeKey(self, action, code):
+        keys = {a: [k for k in ks if not (a == action and k == code)] for a, ks in self._settings["keys"].items()}
+        self.setOption("keys", keys)
+
+    @Slot()
+    def resetKeys(self):
+        self.setOption("keys", g.DEFAULT_KEYS)
+
+    def _capture(self, k):
+        if k in g.MODIFIER_KEYS:
+            return                        # wait for a real key
+        if k == Qt.Key_Escape:
+            self._capturing = ""
+        elif k in g.RESERVED_KEYS:
+            self._key_note = "1–7 are the weapon keys and can't be bound"
+        else:
+            taken = self.key_map.get(k)
+            self.setOption("keys", g.bind_key(self._settings["keys"], self._capturing, k))
+            label = dict(g.KEY_ACTIONS)
+            self._key_note = (f"{key_name(k)} moved from {label[taken]}" if taken and taken != self._capturing
+                              else "")
+            self._capturing = ""
+        self.menuChanged.emit()
+
     @Slot(str, "QVariant")
     def setOption(self, key, value):
         if key == "volume" and isinstance(value, (int, float)):
@@ -351,6 +435,7 @@ class GameView(QQuickPaintedItem):
         if new == self._settings:
             return
         self._settings.update(new)
+        self._rebuild_keys()
         if self.game is not None:
             self.game.opts.update(new)
             self.game.world.edges = new["edges"]
@@ -381,6 +466,8 @@ class GameView(QQuickPaintedItem):
             self.newMatch()
         elif key == "quit":
             self.quit()
+        elif key == "controls":
+            self.openControls()
 
     def _step_option(self, d):
         key = MENU[self._menu_row][0]
@@ -392,9 +479,6 @@ class GameView(QQuickPaintedItem):
             self.setOption(key, ch[max(0, min(len(ch) - 1, i + d))])
 
     # --- input -------------------------------------------------------
-    KEYMAP = {Qt.Key_Left: "left", Qt.Key_Right: "right", Qt.Key_Up: "up", Qt.Key_Down: "down",
-              Qt.Key_A: "drive_left", Qt.Key_D: "drive_right"}
-
     def mousePressEvent(self, e):
         self.forceActiveFocus()
         if self._menu_open:
@@ -407,54 +491,90 @@ class GameView(QQuickPaintedItem):
     def keyPressEvent(self, e):
         k = e.key()
         self.ctl.fast = bool(e.modifiers() & Qt.ShiftModifier)
-        if k in (Qt.Key_Escape, Qt.Key_O):
+        if self._capturing:
             if not e.isAutoRepeat():
+                self._capture(k)
+            return
+        rep = e.isAutoRepeat()
+        action = self.key_map.get(k)
+        if k == Qt.Key_Escape or action == "menu":
+            if rep:
+                return
+            if self._menu_open and self._page == "controls" and k == Qt.Key_Escape:
+                self.closeControls()
+            else:
                 self.toggleMenu()
             return
-        if k == Qt.Key_M and not e.isAutoRepeat():
+        if action == "mute" and not rep:
             self.setOption("mute", not self._settings["mute"])
             return
-        if k == Qt.Key_Q and not e.isAutoRepeat():
+        if action == "quit" and not rep:
             self.quit()
             return
         if self._menu_open:
-            if k == Qt.Key_Up:
-                self.setMenuRow(self._menu_row - 1)
-            elif k == Qt.Key_Down:
-                self.setMenuRow(self._menu_row + 1)
-            elif k in (Qt.Key_Left, Qt.Key_Right):
-                self._step_option(-1 if k == Qt.Key_Left else 1)
-            elif k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and not e.isAutoRepeat():
-                self._activate_row()
+            self._menu_key(k, rep)
             return
-        if k in self.KEYMAP:
-            if not e.isAutoRepeat():
-                self.ctl.press(self.KEYMAP[k])
-        elif self.game is None:
+        if action in HOLD:
+            if not rep:
+                self.ctl.press(HOLD[action])
             return
-        elif k == Qt.Key_Space and not e.isAutoRepeat():
-            if not self.game.active.cpu:
-                self.game.fire()
-        elif Qt.Key_1 <= k <= Qt.Key_8:
-            self.game.select_weapon(k - Qt.Key_1)
-        elif k == Qt.Key_Tab:
-            self.game.cycle_weapon(1)
-        elif k == Qt.Key_Backtab:
-            self.game.cycle_weapon(-1)
-        elif k == Qt.Key_N:
-            if self.game.state == "over":
-                self.game.score_round_and_restart()   # skip the wait, keep the point
+        gm = self.game
+        if gm is None:
+            return
+        if Qt.Key_1 <= k < Qt.Key_1 + len(g.WEAPONS):
+            gm.select_weapon(k - Qt.Key_1)
+        elif action == "fire" and not rep:
+            if not gm.active.cpu:
+                gm.fire()
+        elif action == "next_weapon":
+            gm.cycle_weapon(1)
+        elif action == "prev_weapon":
+            gm.cycle_weapon(-1)
+        elif action == "new_round" and not rep:
+            if gm.state == "over":
+                gm.score_round_and_restart()   # skip the wait, keep the point
             else:
-                self.game.new_round()
+                gm.new_round()
+
+    def _menu_key(self, k, rep):
+        """Menu navigation always uses the arrows, Enter and Backspace, whatever is bound."""
+        confirm = k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and not rep
+        if self._page == "controls":
+            n = len(g.KEY_ACTIONS)
+            if k == Qt.Key_Up:
+                self.setControlsRow(self._ctrl_row - 1)
+            elif k == Qt.Key_Down:
+                self.setControlsRow(self._ctrl_row + 1)
+            elif confirm:
+                if self._ctrl_row < n:
+                    self.startCapture(g.KEY_ACTIONS[self._ctrl_row][0])
+                elif self._ctrl_row == n:
+                    self.resetKeys()
+                else:
+                    self.closeControls()
+            elif k in (Qt.Key_Backspace, Qt.Key_Delete) and self._ctrl_row < n:
+                action = g.KEY_ACTIONS[self._ctrl_row][0]
+                if self._settings["keys"][action]:
+                    self.removeKey(action, self._settings["keys"][action][-1])
+            return
+        if k == Qt.Key_Up:
+            self.setMenuRow(self._menu_row - 1)
+        elif k == Qt.Key_Down:
+            self.setMenuRow(self._menu_row + 1)
+        elif k in (Qt.Key_Left, Qt.Key_Right):
+            self._step_option(-1 if k == Qt.Key_Left else 1)
+        elif confirm:
+            self._activate_row()
 
     def keyReleaseEvent(self, e):
         self.ctl.fast = bool(e.modifiers() & Qt.ShiftModifier)
-        if e.key() in self.KEYMAP and not e.isAutoRepeat():
-            self.ctl.release(self.KEYMAP[e.key()])
+        action = self.key_map.get(e.key())
+        if action in HOLD and not e.isAutoRepeat():
+            self.ctl.release(HOLD[action])
 
     def event(self, e):
         if e.type() == e.Type.KeyPress and e.key() in (Qt.Key_Tab, Qt.Key_Backtab):
-            self.keyPressEvent(e)   # keep Tab for weapons instead of focus chain
+            self.keyPressEvent(e)   # keep Tab for the game instead of the focus chain
             return True
         return super().event(e)
 
@@ -493,7 +613,7 @@ class GameView(QQuickPaintedItem):
             elif name == "nuke":
                 self.sound.play("nuke")
             elif name == "quake":
-                self.sound.play("quake_s" if val < 0.6 else "quake_l")
+                self.sound.play("quake_l" if val >= 0.6 else "quake_s")
             elif name == "thud":
                 self.sound.play("thud", 0.5 + 0.5 * val)
             elif name == "wreck":
@@ -813,15 +933,32 @@ class GameView(QQuickPaintedItem):
             grad.setColorAt(1, QColor(255, 160, 40, 0))
             p.setBrush(QBrush(grad))
             p.drawEllipse(QPointF(x, y), r, r)
-        elif e.kind == "quake" and e.t < 0.7:   # dust burst where the charge hit
-            k = e.t / 0.7
-            r = 30 + 90 * (1 - (1 - k) ** 2)
-            p.setBrush(QColor(150, 120, 80, int(120 * (1 - k))))
-            p.drawEllipse(QPointF(x, y), r, r * 0.45)
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(200, 240, 120, int(180 * (1 - k))), 2))
-            p.drawEllipse(QPointF(x, y), r * 1.3, r * 0.3)
-            p.setPen(Qt.NoPen)
+        elif e.kind == "quake":
+            if e.t < 0.7:   # dust burst where the charge hit
+                k = e.t / 0.7
+                r = 30 + 90 * (1 - (1 - k) ** 2)
+                p.setBrush(QColor(150, 120, 80, int(120 * (1 - k))))
+                p.drawEllipse(QPointF(x, y), r, r * 0.45)
+            reach = e.t * e.speed
+            if reach < e.r:     # the two wave fronts running along the ground
+                wd = self.game.world
+                for side in (-1, 1):
+                    fx = e.x + side * reach
+                    if not 0 <= fx < wd.w:
+                        continue
+                    sx, sy = fx * s, self.height() - wd.surface(fx) * s
+                    glow = QRadialGradient(QPointF(sx, sy), 46)
+                    glow.setColorAt(0, QColor(230, 250, 160, 150))
+                    glow.setColorAt(0.5, QColor(170, 200, 90, 70))
+                    glow.setColorAt(1, QColor(120, 150, 60, 0))
+                    p.setBrush(QBrush(glow))
+                    p.drawEllipse(QPointF(sx, sy), 46, 22)
+                    p.setBrush(Qt.NoBrush)
+                    for i in range(3):     # ripples trailing the front
+                        rx = sx - side * (10 + i * 16)
+                        p.setPen(QPen(QColor(220, 240, 150, 160 - i * 45), 2))
+                        p.drawArc(QRectF(rx - 9, sy - 14, 18, 28), (90 - side * 70) * 16, side * 140 * 16)
+                    p.setPen(Qt.NoPen)
         elif e.kind == "shock":
             r = e.r * s * (1 - (1 - k) ** 2)
             p.setBrush(Qt.NoBrush)
