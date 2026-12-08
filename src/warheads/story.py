@@ -178,14 +178,15 @@ class Story(Game):
         self.props, self.items = [], []
         for f, width in ch.get("gaps", ()):     # a gap in a plateau, a tree beside it to fell across
             c, half, rim = int(f * w), int(self.S(width) / 2), int(self.S(150))
-            lo, hi = c - half - rim, c + half + rim
+            lo, hi = max(1, c - half - rim), min(w - 1, c + half + rim)
             top = float(hs[lo:hi].mean())
             hs[lo:hi] = top
             ramp = int(self.S(90))
             for k in range(1, ramp + 1):      # ease the plateau into the hills around
                 f = k / (ramp + 1)
-                hs[lo - k] = hs[lo - k] * f + top * (1 - f)
-                hs[hi - 1 + k] = hs[hi - 1 + k] * f + top * (1 - f)
+                for j in (lo - k, hi - 1 + k):
+                    if 0 <= j < w:
+                        hs[j] = hs[j] * f + top * (1 - f)
             hs[c - half:c + half] = max(2.0, top - self.S(70))
             self._add_prop("tree", c - half - self.S(26))
         wd.fill(hs)
@@ -377,6 +378,8 @@ class Story(Game):
     # --- the free drive --------------------------------------------------------
     def update(self, dt, ctl=None, think=True):
         me = self.player
+        if self.state == "aim" and not me.alive:
+            self.state = "flying"     # nobody left to shoot at: end the turn, then the card
         super().update(dt, ctl if self.state != "card" else None, think)
         if self.state == "roam":
             self._roam(dt, ctl)
@@ -397,7 +400,7 @@ class Story(Game):
 
     def _roam(self, dt, ctl):
         me, s = self.player, self.world.scale
-        me.fuel = S_FUEL / s       # no fuel limit between fights
+        me.fuel = self.fuel_full(me)       # no fuel limit between fights
         d = 0
         if ctl is not None:
             k = 3 if ctl.fast else 1
@@ -416,7 +419,8 @@ class Story(Game):
                     o.pdir = -o.pdir
                     o.vx = 0.0
         self.alerted.clear()
-        spotter = next((o for o in self.enemies if o.alive and not o.cool and self.sees(o, me)), None)
+        spotter = None if not me.alive else \
+            next((o for o in self.enemies if o.alive and not o.cool and self.sees(o, me)), None)
         if spotter is not None:
             self._start_fight(spotter, f"Spotted by the {spotter.name.lower()}!")
 
@@ -456,6 +460,17 @@ class Story(Game):
             return
         super().fire()
 
+    def select_weapon(self, i):
+        if self.state == "roam":
+            self.state = "aim"        # you may pick a weapon on the free drive too
+            super().select_weapon(i)
+            self.state = "roam"
+            return
+        super().select_weapon(i)
+
+    def fuel_full(self, t):
+        return super().fuel_full(t) * ((1 + 0.3 * self.up["tank"]) if t is self.player else 1)
+
     def _start_fight(self, first, banner):
         me = self.player
         self.engaged = [first] + [o for o in self.enemies if o is not first and o.alive and self.sees(o, me)]
@@ -469,7 +484,7 @@ class Story(Game):
         spent = t.dodged
         super().start_turn()
         if t is self.player:
-            t.fuel = max(0.0, S_FUEL / self.world.scale * (1 + 0.3 * self.up["tank"]) - spent)
+            t.fuel = max(0.0, self.fuel_full(t) - spent)
             self.banner, self.banner_t = "Your turn", 1.2
 
     def _end_turn(self):
@@ -501,9 +516,8 @@ class Story(Game):
                 self._roam_on()
                 return
         i = order.index(cur) if cur in order else 0
-        nxt = next((o for o in order[i + 1:] if o in self.engaged), None)
-        if nxt is None:
-            nxt = me if cur is not me or not joined else joined[0]
+        rest = [o for o in order[i + 1:] if o in self.engaged] + joined    # newcomers shoot last
+        nxt = rest[0] if rest else me
         if nxt is me:
             self.wind = self.next_wind()     # every enemy in the fight had its turn
         self._next(nxt)
@@ -538,7 +552,9 @@ class Story(Game):
     # --- props and pickups --------------------------------------------------
     def _sync_boxes(self):
         """Standing props stop shells like the ground does."""
-        self.world.boxes = [(p.x - p.w, p.y, p.x + p.w, p.y + p.h) for p in self.props if p.fall < 0]
+        # shortcut: shells are checked once per step (up to 14 screen px), so thin props get a wider box
+        half = [max(p.w, self.S(8)) for p in self.props]
+        self.world.boxes = [(p.x - w, p.y, p.x + w, p.y + p.h) for p, w in zip(self.props, half) if p.fall < 0]
 
     def _obstacle(self, t, nx, ny, d):
         wd = self.world
@@ -695,7 +711,7 @@ class Story(Game):
             if p.kind == "barrel":
                 self.props.remove(p)
                 bx, by = p.x, p.y + p.h / 2
-                self.timers.append([0.12, lambda: self.explode(bx, by, WEAPONS[BERTHA])])
+                self.timers.append([0.12, lambda bx=bx, by=by: self.explode(bx, by, WEAPONS[BERTHA])])
             elif p.kind in TOPPLE:
                 p.hp -= weapon.damage * boost * (1 - 0.6 * d / reach)
                 if p.hp <= 0:
@@ -704,7 +720,7 @@ class Story(Game):
             if it.alive and it.kind == "mine" and math.hypot(it.x - x, it.y - y) < reach + self.S(6):
                 it.alive = False
                 mx, my = it.x, it.y + 1
-                self.timers.append([0.15, lambda: self.explode(mx, my, WEAPONS[SHELL])])
+                self.timers.append([0.15, lambda mx=mx, my=my: self.explode(mx, my, WEAPONS[SHELL])])
 
     # --- camera --------------------------------------------------------------
     def _camera(self, dt):

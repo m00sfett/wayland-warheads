@@ -178,9 +178,13 @@ class Game(CpuPlayer, Combat):
     def usable(self, tank, i):
         return 0 <= i < len(WEAPONS) and tank.ammo[i] != 0 and self.unlocked(tank, i)
 
+    def fuel_full(self, t):
+        """Fuel a tank starts its turn with."""
+        return S_FUEL / self.world.scale
+
     def start_turn(self):
         t = self.active
-        t.fuel = max(0.0, S_FUEL / self.world.scale - t.dodged)   # dodging ate into this turn
+        t.fuel = max(0.0, self.fuel_full(t) - t.dodged)   # dodging ate into this turn
         t.dodged = 0.0
         t.shield = False
         for o in self.tanks:

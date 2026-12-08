@@ -24,7 +24,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon  # noqa: E402
 
 from .controls import (DEFAULT_KEYS, KEY_ACTIONS, KEY_LIMIT, MAX_PLAYERS, MODIFIER_KEYS,  # noqa: E402
                        RESERVED_KEYS, Controls, bind_key)
-from .game import S_FUEL, WIND_STEP, Game  # noqa: E402
+from .game import WIND_STEP, Game  # noqa: E402
 from .panel import PanelTracker  # noqa: E402
 from .paths import CONFIG, ROOT  # noqa: E402
 from .render import Painting  # noqa: E402
@@ -835,7 +835,7 @@ class GameView(QQuickPaintedItem, Painting):
             "meTurn": me is act and gm.state != "over",
             "tanks": tanks,
             "angle": display_angle(me.angle), "power": int(round(me.power)),
-            "fuel": min(1.0, max(0.0, me.fuel / (S_FUEL / wd.scale))),
+            "fuel": min(1.0, max(0.0, me.fuel / gm.fuel_full(me))),
             "weapon": me.weapon, "weapons": weapons,
             "wind": gm.wind / S_WIND, "windText": f"{abs(gm.wind) / S_WIND * 10:.1f}",
             "windNext": wind_range(max(-S_WIND, gm.wind - WIND_STEP), min(S_WIND, gm.wind + WIND_STEP)),

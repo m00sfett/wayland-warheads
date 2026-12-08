@@ -12,7 +12,7 @@
   a gap. Mines hide under the snow until the plow uncovers them.
 - Enemies: scouts, tanks, patrols, mortars, bunkers and a fortress. Pickups: repair kit, ammo,
   armor plate, snow chains and scrap. Scrap from wrecks buys engine, armor, fuel tank and plow
-  blade upgrades in the workshop between chapters. One weapon more per chapter.
+  blade upgrades in the workshop between chapters. Every chapter unlocks another weapon.
 - Story level Easy, Medium or Hard; progress, scrap and upgrades are saved.
 
 ## 0.4.0 — 2026-12-08

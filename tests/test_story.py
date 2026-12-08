@@ -98,6 +98,46 @@ class StoryTest(unittest.TestCase):
         self.assertGreater(me.fuel, 0)
         self.assertEqual(gm.banner, "Your turn")
 
+    def test_dying_on_a_mine_while_spotted_shows_the_wreck_card(self):
+        gm = story()
+        wd, me = flat(gm, enemies=[(400, "tank")])
+        gm.enemies[0].sight = 400
+        me.hp = 1
+        gm.items = [Item("mine", me.x, 60.0)]
+        run(gm, 60 * 5)
+        self.assertEqual(gm.card["kind"], "wrecked")
+
+    def test_weapon_choice_on_the_free_drive(self):
+        gm = story(1)
+        flat(gm)
+        gm.select_weapon(3)
+        self.assertEqual(gm.player.weapon, 3)
+        self.assertEqual(gm.state, "roam")
+
+    def test_an_enemy_that_joins_gets_its_turn_before_you(self):
+        gm = story()
+        wd, me = flat(gm, enemies=[(400, "tank"), (500, "tank")])
+        a, b = gm.enemies[:2]
+        a.sight, b.sight = 400, 10
+        run(gm, 2)
+        self.assertEqual(gm.engaged, [a])
+        gm.alerted.add(id(b))         # a's shot woke b
+        gm.state = "flying"
+        finish_turn(gm)
+        self.assertIs(gm.active, b)
+
+    def test_two_mines_set_off_together_each_blow_where_they_lie(self):
+        gm = story()
+        wd, me = flat(gm)
+        gm.items = [Item("mine", 400.0, 60.0), Item("mine", 430.0, 60.0)]
+        blasts = []
+        orig = Story.explode
+        gm.explode = lambda x, y, w, *a: (blasts.append(round(x)), orig(gm, x, y, w, *a))
+        gm.explode(415, 61, WEAPONS[SHELL])
+        run(gm, 30)
+        self.assertIn(400, blasts)
+        self.assertIn(430, blasts)
+
     def test_ground_between_you_hides_you(self):
         gm = story()
         wd, me = flat(gm, enemies=[(400, "tank")])

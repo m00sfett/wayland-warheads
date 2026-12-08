@@ -95,7 +95,7 @@ hits), snow chains and scrap.
 
 Enemies: scouts, tanks, patrols that drive back and forth, mortars, bunkers that never move and
 the fortress at the end. Wrecks give scrap; between chapters the workshop turns it into a better
-engine, armor, fuel tank and plow blade (keys 1 – 4). You get a weapon more with every chapter.
+engine, armor, fuel tank and plow blade (keys 1 – 4). Every chapter unlocks another weapon (the last one two).
 Options → Story level picks Easy, Medium or Hard. Progress, scrap and upgrades are saved; if your
 tank is wrecked, the chapter starts over. N restarts the chapter.
 
