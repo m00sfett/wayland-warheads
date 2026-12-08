@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = 2
+VERSION = 3
 RATE = 44100
 
 
@@ -86,6 +86,16 @@ def fire(kind, rng):
     hiss = _band(_noise(sec, rng), 2000, 9000) * _env(n, 0.01, 0.12) * 0.3
     gain = {"mini": 0.6, "quake": 1.1, "nuke": 1.3, "heavy": 1.3}.get(kind, 0.9)
     return _master((pop + thump + hiss) * gain) * (0.7 if kind == "mini" else 1)
+
+
+def laser(rng):
+    """Short falling zap with a crackling tail; mid-range on purpose, no long high whine."""
+    sec = 0.55
+    n = int(sec * RATE)
+    zap = _sweep(1500, 160, sec, 0.35)
+    buzz = np.sign(_sweep(220, 70, sec, 0.6)) * 0.25
+    crackle = _band(_noise(sec, rng), 800, 4000) * (rng.uniform(0, 1, n) > 0.97) * 1.5
+    return _master((zap * 0.8 + buzz + crackle) * _env(n, 0.003, 0.14) * 0.7) * 0.75
 
 
 def _loop(x, sec=0.05):
@@ -217,6 +227,7 @@ SOUNDS = {
     "fire_triple": fire_triple,
     "fire_heavy": lambda r: fire("heavy", r),
     "fire_nuke": lambda r: fire("nuke", r),
+    "fire_laser": laser,
     "boom_mini": lambda r: boom(0.02, r),
     "boom_s": lambda r: boom(0.15, r),
     "boom_m": lambda r: boom(0.5, r),

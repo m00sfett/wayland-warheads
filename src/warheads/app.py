@@ -49,24 +49,28 @@ WEAPON_LOOK = ((QColor(190, 225, 255, 170), QColor(150, 210, 255), 3),     # Min
                (QColor(255, 170, 90, 200), QColor(255, 120, 40), 8),       # Big Bertha
                (QColor(200, 170, 120, 190), QColor(160, 210, 90), 6),      # Quake
                (QColor(200, 170, 120, 190), QColor(160, 210, 90), 8),      # Quake L
+               (QColor(255, 120, 230, 200), QColor(255, 90, 220), 3),      # Laser
                (QColor(255, 90, 70, 210), QColor(255, 60, 40), 8))         # Nuke
-FIRE_SFX = ("fire_mini", "fire_shell", "fire_triple", "fire_heavy", "fire_quake", "fire_quake", "fire_nuke")
-BOOM_SFX = ("boom_mini", "boom_m", "boom_s", "boom_l", "boom_m", "boom_m", "boom_l")
-FLY = ("fly_mini", "fly_shell", "fly_triple", "fly_heavy", "fly_quake", "fly_quake", "fly_nuke")
-WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake", "Quake L", "Nuke")
-LABELS = {"difficulty": {"rookie": "Rookie", "normal": "Normal", "hard": "Hard", "veteran": "Veteran",
-                         "ace": "Ace"},
+FIRE_SFX = ("fire_mini", "fire_shell", "fire_triple", "fire_heavy", "fire_quake", "fire_quake", "fire_laser",
+            "fire_nuke")
+BOOM_SFX = ("boom_mini", "boom_m", "boom_s", "boom_l", "boom_m", "boom_m", "boom_mini", "boom_l")
+FLY = ("fly_mini", "fly_shell", "fly_triple", "fly_heavy", "fly_quake", "fly_quake", "fly_mini", "fly_nuke")
+WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake", "Quake L", "Laser", "Nuke")
+KIND_LABELS = {"human": "Human", "rookie": "Rookie", "normal": "Normal", "hard": "Hard", "veteran": "Veteran",
+               "ace": "Ace", "off": "Off"}
+LABELS = {
           "terrain": {"flat": "Flat", "hills": "Hills", "mountains": "Mountains", "insane": "Insane"},
           "pixel": {1: "Fine", 2: "Retro", 3: "Chunky"},
           "unlock": {"rounds": "By rounds", "wins": "By wins", "all": "All open"},
           "edges": {"vanish": "Vanish", "bounce": "Bounce", "wrap": "Wrap"},
           "ghost": {True: "On", False: "Off"},
           "effects": {"full": "Full", "reduced": "Reduced"}}
-MENU = (("difficulty", "CPU skill"), ("terrain", "Terrain"), ("pixel", "Pixels"), ("unlock", "Unlocks"),
+MENU = (("players", "Players"), ("terrain", "Terrain"), ("pixel", "Pixels"), ("unlock", "Unlocks"),
         ("edges", "Side walls"), ("ghost", "Ghost trail"), ("effects", "Effects"), ("volume", "Volume"),
         ("controls", "Controls"), ("new", "New match"), ("quit", "Quit game"))
 HOLD = {"aim_left": "left", "aim_right": "right", "power_up": "up", "power_down": "down",
-        "drive_left": "drive_left", "drive_right": "drive_right"}   # key-held actions -> Controls
+        **{f"p{n}_{d}": f"p{n}_{d}" for n in range(1, g.MAX_PLAYERS + 1) for d in ("left", "right")}}
+# key-held actions -> Controls
 
 
 MENU_KEYS = {Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space,
@@ -300,6 +304,8 @@ class GameView(QQuickPaintedItem):
         self._menu_open = False
         self._menu_row = 0
         self._page, self._ctrl_row, self._capturing, self._key_note = "main", 0, "", ""
+        self._player_row, self._renaming, self._name_buf = 0, -1, ""
+        self._hud_slot = 1        # whose stats the left of the HUD shows
         self._rebuild_keys()
         self.mask_key = None
         self.tops, self.tops_ver = None, None
@@ -364,11 +370,101 @@ class GameView(QQuickPaintedItem):
                 for a, label in g.KEY_ACTIONS]
     controlsModel = Property("QVariantList", _get_controls, notify=settingsChanged)
 
+    def _get_players(self):
+        ps = self._settings["players"]
+        on = sum(p["kind"] != "off" for p in ps)
+        rows = []
+        for i, p in enumerate(ps):
+            name = self._name_buf if i == self._renaming else p["name"]
+            rows.append({"slot": i + 1, "name": name, "kind": p["kind"],
+                         "color": QColor.fromRgba(g.COLORS[i]),
+                         "keys": " ".join(key_name(k) for k in self._settings["keys"][f"p{i + 1}_left"][:1]
+                                          + self._settings["keys"][f"p{i + 1}_right"][:1]),
+                         "kinds": [{"value": k, "text": KIND_LABELS[k],
+                                    "disabled": k == "off" and p["kind"] != "off" and on <= 2}
+                                   for k in g.KINDS]})
+        return rows
+    playersModel = Property("QVariantList", _get_players, notify=menuChanged)
+
+    def _get_player_row(self):
+        return self._player_row
+    playersRow = Property(int, _get_player_row, notify=menuChanged)
+
+    def _get_renaming(self):
+        return self._renaming
+    renaming = Property(int, _get_renaming, notify=menuChanged)
+
+    def _get_players_pending(self):
+        if self.game is None or self.game.demo:
+            return False
+        want = [(i + 1, p["name"], p["kind"]) for i, p in enumerate(self._settings["players"]) if p["kind"] != "off"]
+        return want != self.game.lineup
+    playersPending = Property(bool, _get_players_pending, notify=menuChanged)
+
+    @Slot()
+    def openPlayers(self):
+        self._page, self._player_row, self._renaming = "players", 0, -1
+        self.sound.play("click", 0.6)
+        self.menuChanged.emit()
+
+    @Slot()
+    def closePage(self):
+        self._finish_rename(False)
+        self._page, self._capturing, self._key_note = "main", "", ""
+        self.menuChanged.emit()
+
+    @Slot(int)
+    def setPlayersRow(self, i):
+        self._player_row = max(0, min(g.MAX_PLAYERS + 1, i))   # slots, new match, back
+        self.menuChanged.emit()
+
+    @Slot(int, str)
+    def setPlayerKind(self, i, kind):
+        ps = [dict(p) for p in self._settings["players"]]
+        if not 0 <= i < len(ps) or kind not in g.KINDS:
+            return
+        if kind == "off" and ps[i]["kind"] != "off" and sum(p["kind"] != "off" for p in ps) <= 2:
+            return                # two tanks at least
+        ps[i]["kind"] = kind
+        self.setOption("players", ps)
+        self.menuChanged.emit()
+
+    @Slot(int)
+    def startRename(self, i):
+        self._finish_rename(True)
+        self._renaming, self._name_buf = i, self._settings["players"][i]["name"]
+        self.menuChanged.emit()
+        self.forceActiveFocus()
+
+    def _finish_rename(self, keep):
+        i = self._renaming
+        if i < 0:
+            return
+        self._renaming = -1
+        if keep:
+            ps = [dict(p) for p in self._settings["players"]]
+            ps[i]["name"] = self._name_buf
+            self.setOption("players", ps)
+        self.menuChanged.emit()
+
+    def _rename_key(self, e):
+        k = e.key()
+        if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Tab):
+            self._finish_rename(True)
+        elif k == Qt.Key_Escape:
+            self._finish_rename(False)
+        elif k == Qt.Key_Backspace:
+            self._name_buf = self._name_buf[:-1]
+        elif e.text() and e.text().isprintable() and len(self._name_buf) < g.NAME_LEN:
+            self._name_buf += e.text()
+        self.menuChanged.emit()
+
     def _rebuild_keys(self):
         self.key_map = {k: a for a, ks in self._settings["keys"].items() for k in ks}
 
     @Slot()
     def toggleMenu(self):
+        self._finish_rename(True)
         self._menu_open = not self._menu_open
         self._page, self._capturing, self._key_note = "main", "", ""
         self.ctl.reset()
@@ -397,8 +493,7 @@ class GameView(QQuickPaintedItem):
 
     @Slot()
     def closeControls(self):
-        self._page, self._capturing, self._key_note = "main", "", ""
-        self.menuChanged.emit()
+        self.closePage()
 
     @Slot(str)
     def startCapture(self, action):
@@ -421,7 +516,7 @@ class GameView(QQuickPaintedItem):
         if k == Qt.Key_Escape:
             self._capturing = ""
         elif k in g.RESERVED_KEYS:
-            self._key_note = "1–7 are the weapon keys and can't be bound"
+            self._key_note = f"1–{len(g.WEAPONS)} are the weapon keys and can't be bound"
         else:
             taken = self.key_map.get(k)
             self.setOption("keys", g.bind_key(self._settings["keys"], self._capturing, k))
@@ -472,6 +567,8 @@ class GameView(QQuickPaintedItem):
             self.quit()
         elif key == "controls":
             self.openControls()
+        elif key == "players":
+            self.openPlayers()
 
     def _step_option(self, d):
         key = MENU[self._menu_row][0]
@@ -499,6 +596,9 @@ class GameView(QQuickPaintedItem):
             if not e.isAutoRepeat():
                 self._capture(k)
             return
+        if self._renaming >= 0:
+            self._rename_key(e)
+            return
         rep = e.isAutoRepeat()
         if self._menu_open and k in MENU_KEYS:
             self._menu_key(k, rep)      # navigation wins over whatever these keys are bound to
@@ -507,8 +607,8 @@ class GameView(QQuickPaintedItem):
         if k == Qt.Key_Escape or action == "menu":
             if rep:
                 return
-            if self._menu_open and self._page == "controls" and k == Qt.Key_Escape:
-                self.closeControls()
+            if self._menu_open and self._page != "main" and k == Qt.Key_Escape:
+                self.closePage()
             else:
                 self.toggleMenu()
             return
@@ -546,6 +646,23 @@ class GameView(QQuickPaintedItem):
     def _menu_key(self, k, rep):
         """Menu navigation always uses the arrows, Enter and Backspace, whatever is bound."""
         confirm = k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and not rep
+        if self._page == "players":
+            n = g.MAX_PLAYERS
+            r = self._player_row
+            if k in (Qt.Key_Up, Qt.Key_Down):
+                self.setPlayersRow(r + (1 if k == Qt.Key_Down else -1))
+            elif k in (Qt.Key_Left, Qt.Key_Right) and r < n:
+                ks = g.KINDS
+                i = ks.index(self._settings["players"][r]["kind"])
+                self.setPlayerKind(r, ks[max(0, min(len(ks) - 1, i + (1 if k == Qt.Key_Right else -1)))])
+            elif confirm:
+                if r < n:
+                    self.startRename(r)
+                elif r == n:
+                    self.newMatch()
+                else:
+                    self.closePage()
+            return
         if self._page == "controls":
             n = len(g.KEY_ACTIONS)
             if k == Qt.Key_Up:
@@ -670,8 +787,12 @@ class GameView(QQuickPaintedItem):
             win.setMask(region)
 
     def _update_hud(self, gm):
-        me, cpu = gm.tanks
         wd = gm.world
+        act = gm.active
+        if not act.cpu:
+            self._hud_slot = act.slot
+        me = next((t for t in gm.tanks if t.slot == self._hud_slot and not t.cpu), None) \
+            or next((t for t in gm.tanks if not t.cpu), act)
         weapons = []
         for i, w in enumerate(g.WEAPONS):
             ammo = me.ammo[i]
@@ -690,19 +811,26 @@ class GameView(QQuickPaintedItem):
                 flash = max(flash, 1 - e.t / 0.45)
         t = self.time
         pending = [k for k in NEXT_ROUND if self._settings[k] != gm.round_opts[k]]
+        thinking = bool(act.cpu and gm.state == "aim" and gm.timer > 0 and not gm.message)
+        tanks = [{"name": t.name, "hp": int(t.hp), "color": QColor.fromRgba(t.color), "alive": t.alive,
+                  "level": KIND_LABELS[t.level] if t.cpu else f"P{t.slot}",
+                  "score": gm.score[i], "active": t is act and gm.state != "over",
+                  "thinking": thinking and t is act,
+                  "weapon": WEAPON_SHORT[t.weapon] if t is act and t.cpu and gm.state != "over" else ""}
+                 for i, t in enumerate(gm.tanks) if t is not me]
         hud = {
-            "me": {"name": me.name, "hp": int(me.hp), "color": QColor.fromRgba(me.color)},
-            "cpu": {"name": cpu.name, "hp": int(cpu.hp), "color": QColor.fromRgba(cpu.color)},
-            "turn": gm.turn,
+            "me": {"name": me.name, "hp": int(me.hp), "color": QColor.fromRgba(me.color),
+                   "score": gm.score[gm.tanks.index(me)]},
+            "meTurn": me is act and gm.state != "over",
+            "tanks": tanks,
             "angle": int(round(me.angle)), "power": int(round(me.power)),
             "fuel": max(0.0, me.fuel / (g.S_FUEL / wd.scale)),
             "weapon": me.weapon, "weapons": weapons,
-            "cpuWeapon": WEAPON_SHORT[cpu.weapon],
             "wind": gm.wind / g.S_WIND, "windText": f"{abs(gm.wind) / g.S_WIND * 10:.1f}",
-            "score": f"{gm.score[0]} : {gm.score[1]}", "round": gm.round_no,
-            "difficulty": LABELS["difficulty"][self._settings["difficulty"]],
-            "message": gm.message,
-            "thinking": bool(gm.active.cpu and gm.state == "aim" and gm.timer > 0 and not gm.message),
+            "round": gm.round_no,
+            "message": gm.message or gm.banner,
+            "over": gm.state == "over",
+            "thinking": thinking,
             "shakeX": amp * math.sin(t * 57.0) * (0.6 + 0.4 * math.sin(t * 13.0)),
             "shakeY": amp * math.cos(t * 61.0) * (0.6 + 0.4 * math.cos(t * 17.0)),
             "flash": flash,
@@ -732,7 +860,7 @@ class GameView(QQuickPaintedItem):
                 for tr in t.ghosts:   # dark underlay keeps it visible on bright wallpapers
                     self.draw_trail(painter, tr, QColor(0, 0, 0, 45), 3.0, True)
                     self.draw_trail(painter, tr, QColor(255, 255, 255, 80), 1.2, True)
-                if t.ghosts and t.ghosts[0]:
+                if t.ghosts and len(t.ghosts[0]) > 2:    # a laser has no wind to show
                     self.draw_ghost_wind(painter, t)
         for e in gm.effects:
             if e.kind == "nuke":
@@ -916,6 +1044,28 @@ class GameView(QQuickPaintedItem):
         x, y = e.x * s, self.height() - e.y * s
         k = e.t / e.dur
         p.setPen(Qt.NoPen)
+        if e.kind == "laser":
+            a, b = QPointF(x, y), QPointF(e.x2 * s, self.height() - e.y2 * s)
+            fade = (1 - k) ** 1.5
+            flick = 0.85 + 0.15 * math.sin(self.time * 90)
+            for width, col in ((14, QColor(255, 40, 200)), (7, QColor(255, 110, 230)), (2.5, QColor(255, 255, 255))):
+                c = QColor(col)
+                c.setAlphaF(min(1.0, (0.25 if width > 10 else 0.9) * fade * flick))
+                pen = QPen(c, width * (0.6 + 0.4 * fade))
+                pen.setCapStyle(Qt.RoundCap)
+                p.setPen(pen)
+                p.drawLine(a, b)
+            p.setPen(Qt.NoPen)
+            for pt, r in ((a, 9), (b, 16)):
+                grad = QRadialGradient(pt, r)
+                c = QColor(255, 120, 230)
+                c.setAlphaF(0.8 * fade)
+                grad.setColorAt(0, QColor(255, 255, 255, int(230 * fade)))
+                grad.setColorAt(0.4, c)
+                grad.setColorAt(1, QColor(255, 40, 200, 0))
+                p.setBrush(grad)
+                p.drawEllipse(pt, r, r)
+            return
         if e.kind == "blast":
             r = e.r * s * (0.35 + 0.65 * (1 - (1 - min(1.0, k * 1.6)) ** 3)) * 1.15
             fade = 1 - k

@@ -88,13 +88,14 @@ Window {
                 text: win.hud.message || ""
                 color: win.amber
                 font.family: uiFont
-                font.pixelSize: 64
+                font.pixelSize: win.hud.over ? 64 : 44
                 font.weight: Font.DemiBold
                 style: Text.Raised
                 styleColor: "#5a3a10"
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
+                visible: !!win.hud.over
                 text: "Next round starts in a moment · N skips"
                 color: win.ink
                 font.family: uiFont
@@ -130,8 +131,8 @@ Window {
                         Rectangle {
                             width: 7; height: 7; radius: 4
                             anchors.verticalCenter: parent.verticalCenter
-                            color: win.hud.turn === 0 ? win.amber : "transparent"
-                            border.color: win.hud.turn === 0 ? win.amber : win.seam
+                            color: win.hud.meTurn ? win.amber : "transparent"
+                            border.color: win.hud.meTurn ? win.amber : win.seam
                         }
                         Text {
                             text: win.hud.me ? win.hud.me.name : ""
@@ -143,6 +144,12 @@ Window {
                             color: win.ink
                             font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
                             font.features: { "tnum": 1 }
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: win.hud.me ? win.hud.me.score + (win.hud.me.score === 1 ? " win" : " wins") : ""
+                            color: win.inkSoft
+                            font.family: uiFont; font.pixelSize: 12; font.weight: Font.DemiBold
                         }
                     }
                     Meter {
@@ -280,14 +287,14 @@ Window {
 
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
-                    Value {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: win.hud.score || "0 : 0"
-                        font.pixelSize: 22
-                    }
                     Label {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: "Round " + (win.hud.round || 1)
+                        text: "Round"
+                    }
+                    Value {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: win.hud.round || 1
+                        font.pixelSize: 22
                     }
                 }
 
@@ -325,64 +332,72 @@ Window {
                 }
             }
 
-            // right: cpu
-            Column {
+            // right: everyone else
+            Row {
                 anchors.right: parent.right
                 anchors.rightMargin: 20
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 5
-                Row {
-                    spacing: 8
-                    anchors.right: parent.right
-                    Text {
-                        visible: !!win.hud.thinking
-                        text: "aiming"
-                        color: win.amber
-                        font.family: uiFont; font.pixelSize: 13; font.weight: Font.DemiBold
-                        anchors.verticalCenter: parent.verticalCenter
-                        SequentialAnimation on opacity {
-                            running: !!win.hud.thinking
-                            loops: Animation.Infinite
-                            NumberAnimation { from: 1; to: 0.35; duration: 600; easing.type: Easing.InOutSine }
-                            NumberAnimation { from: 0.35; to: 1; duration: 600; easing.type: Easing.InOutSine }
+                spacing: 22
+                Repeater {
+                    model: win.hud.tanks || []
+                    delegate: Column {
+                        id: foe
+                        required property var modelData
+                        spacing: 5
+                        opacity: modelData.alive ? 1 : 0.45
+                        Row {
+                            spacing: 7
+                            anchors.right: parent.right
+                            Rectangle {
+                                width: 7; height: 7; radius: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: foe.modelData.active ? win.amber : "transparent"
+                                border.color: foe.modelData.active ? win.amber : win.seam
+                            }
+                            Text {
+                                text: foe.modelData.name
+                                color: foe.modelData.color
+                                font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
+                            }
+                            Text {
+                                text: foe.modelData.hp
+                                color: win.ink
+                                font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+                        Row {
+                            spacing: 7
+                            anchors.right: parent.right
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: foe.modelData.thinking ? "aiming" : (foe.modelData.weapon || foe.modelData.level)
+                                color: foe.modelData.thinking || foe.modelData.weapon ? win.amber : win.inkSoft
+                                font.family: uiFont; font.pixelSize: 11; font.weight: Font.DemiBold
+                                SequentialAnimation on opacity {
+                                    running: foe.modelData.thinking
+                                    loops: Animation.Infinite
+                                    onRunningChanged: if (!running) foeTag.opacity = 1
+                                    NumberAnimation { from: 1; to: 0.35; duration: 600; easing.type: Easing.InOutSine }
+                                    NumberAnimation { from: 0.35; to: 1; duration: 600; easing.type: Easing.InOutSine }
+                                }
+                                id: foeTag
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: foe.modelData.score + "W"
+                                color: win.inkSoft
+                                font.family: uiFont; font.pixelSize: 11; font.weight: Font.DemiBold
+                                font.features: { "tnum": 1 }
+                            }
+                            Meter {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: (win.hud.tanks || []).length > 1 ? 70 : 120
+                                value: foe.modelData.hp / 100
+                                fill: foe.modelData.hp > 30 ? foe.modelData.color : win.amber
+                            }
                         }
                     }
-                    Text {
-                        visible: win.hud.turn === 1 && !win.hud.thinking
-                        text: win.hud.cpuWeapon || ""
-                        color: win.inkSoft
-                        font.family: uiFont; font.pixelSize: 13; font.weight: Font.DemiBold
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Text {
-                        text: win.hud.cpu ? win.hud.cpu.hp : ""
-                        color: win.ink
-                        font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
-                        font.features: { "tnum": 1 }
-                    }
-                    Text {
-                        text: (win.hud.cpu ? win.hud.cpu.name : "")
-                        color: win.hud.cpu ? win.hud.cpu.color : win.ink
-                        font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
-                    }
-                    Text {
-                        text: win.hud.difficulty || ""
-                        color: win.inkSoft
-                        font.family: uiFont; font.pixelSize: 13; font.weight: Font.DemiBold
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Rectangle {
-                        width: 7; height: 7; radius: 4
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: win.hud.turn === 1 ? win.amber : "transparent"
-                        border.color: win.hud.turn === 1 ? win.amber : win.seam
-                    }
-                }
-                Meter {
-                    width: 150
-                    anchors.right: parent.right
-                    value: win.hud.cpu ? win.hud.cpu.hp / 100 : 0
-                    fill: win.hud.cpu && win.hud.cpu.hp > 30 ? win.hud.cpu.color : win.amber
                 }
             }
         }
@@ -390,7 +405,7 @@ Window {
         // ---------------------------------------------------------- options
         Item {
             id: panel
-            width: 620
+            width: view.menuPage === "players" ? 780 : 620
             height: sheet.height
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: bar.top
@@ -424,7 +439,7 @@ Window {
                     Item {
                         width: parent.width; height: 34
                         Text {
-                            text: view.menuPage === "controls" ? "Controls" : "Options"
+                            text: view.menuPage === "controls" ? "Controls" : (view.menuPage === "players" ? "Players" : "Options")
                             color: win.ink
                             font.family: uiFont; font.pixelSize: 22; font.weight: Font.DemiBold
                         }
@@ -444,7 +459,7 @@ Window {
                             required property var modelData
                             required property int index
                             readonly property bool current: view.menuRow === index
-                            readonly property bool isAction: ["new", "quit", "controls"].indexOf(modelData.key) >= 0
+                            readonly property bool isAction: ["new", "quit", "controls", "players"].indexOf(modelData.key) >= 0
                             width: col.width
                             height: 40
                             radius: 7
@@ -458,6 +473,7 @@ Window {
                                     if (row.modelData.key === "new") view.newMatch()
                                     else if (row.modelData.key === "quit") view.quit()
                                     else if (row.modelData.key === "controls") view.openControls()
+                                    else if (row.modelData.key === "players") view.openPlayers()
                                 }
                                 cursorShape: row.isAction ? Qt.PointingHandCursor : Qt.ArrowCursor
                             }
@@ -586,6 +602,157 @@ Window {
                                 text: "Enter"
                                 color: win.inkSoft
                                 font.family: uiFont; font.pixelSize: 13
+                            }
+                        }
+                    }
+
+                    // ------------------------------------------------ players page
+                    Repeater {
+                        model: view.menuPage === "players" ? view.playersModel : []
+                        delegate: Rectangle {
+                            id: prow
+                            required property var modelData
+                            required property int index
+                            readonly property bool current: view.playersRow === index
+                            readonly property bool editing: view.renaming === index
+                            readonly property bool off: modelData.kind === "off"
+                            width: col.width
+                            height: 44
+                            radius: 7
+                            color: current ? win.well : "transparent"
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onEntered: view.setPlayersRow(prow.index)
+                            }
+                            Rectangle {   // tank colour
+                                x: 12; width: 12; height: 12; radius: 3
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: prow.modelData.color
+                                opacity: prow.off ? 0.35 : 1
+                            }
+                            Rectangle {   // name, click to rename
+                                x: 32
+                                width: 150; height: 30; radius: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: prow.editing ? "#0e0905" : (nameMouse.containsMouse ? win.wellHover : "transparent")
+                                border.color: prow.editing ? win.amber : "transparent"
+                                Text {
+                                    id: nameText
+                                    x: 9
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: prow.modelData.name
+                                    color: prow.off ? win.inkSoft : (prow.current ? win.amber : win.ink)
+                                    font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
+                                }
+                                Rectangle {   // caret
+                                    visible: prow.editing
+                                    x: nameText.x + nameText.implicitWidth + 2
+                                    width: 2; height: 18
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: win.amber
+                                    SequentialAnimation on opacity {
+                                        running: prow.editing
+                                        loops: Animation.Infinite
+                                        NumberAnimation { from: 1; to: 0; duration: 500 }
+                                        NumberAnimation { from: 0; to: 1; duration: 500 }
+                                    }
+                                }
+                                MouseArea {
+                                    id: nameMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.IBeamCursor
+                                    onEntered: view.setPlayersRow(prow.index)
+                                    onClicked: view.startRename(prow.index)
+                                }
+                            }
+                            Text {   // this player's drive keys, needed to dodge
+                                x: 190
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: prow.modelData.kind === "human"
+                                text: prow.modelData.keys
+                                color: win.inkSoft
+                                font.family: uiFont; font.pixelSize: 12; font.weight: Font.DemiBold
+                            }
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 4
+                                Repeater {
+                                    model: prow.modelData.kinds
+                                    delegate: Rectangle {
+                                        id: kseg
+                                        required property var modelData
+                                        readonly property bool on: prow.modelData.kind === modelData.value
+                                        width: ksegText.implicitWidth + 18
+                                        height: 30; radius: 6
+                                        opacity: modelData.disabled ? 0.35 : 1
+                                        color: on ? win.amber : (ksegMouse.containsMouse && !modelData.disabled ? win.wellHover : "#22180f")
+                                        Text {
+                                            id: ksegText
+                                            anchors.centerIn: parent
+                                            text: kseg.modelData.text
+                                            color: kseg.on ? win.bedrock : win.ink
+                                            font.family: uiFont; font.pixelSize: 14; font.weight: Font.DemiBold
+                                        }
+                                        MouseArea {
+                                            id: ksegMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: kseg.modelData.disabled ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                            onEntered: view.setPlayersRow(prow.index)
+                                            onClicked: view.setPlayerKind(prow.index, kseg.modelData.value)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Repeater {
+                        model: view.menuPage === "players" ? [{ label: "Start new match with these players", act: "new" },
+                                                              { label: "Back", act: "back" }] : []
+                        delegate: Rectangle {
+                            id: parow
+                            required property var modelData
+                            required property int index
+                            readonly property int rowIndex: view.playersModel.length + index
+                            readonly property bool current: view.playersRow === rowIndex
+                            width: col.width
+                            height: 36
+                            radius: 7
+                            color: current ? win.well : "transparent"
+                            Text {
+                                x: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: parow.modelData.label
+                                color: parow.current ? win.amber : win.ink
+                                font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
+                            }
+                            Text {
+                                x: 280
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: parow.modelData.act === "new" && view.playersPending
+                                text: "changes waiting"
+                                color: win.amber
+                                font.family: uiFont; font.pixelSize: 11; font.weight: Font.DemiBold
+                                font.letterSpacing: 1; font.capitalization: Font.AllUppercase
+                            }
+                            Text {
+                                anchors.right: parent.right; anchors.rightMargin: 14
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: parow.current
+                                text: "Enter"
+                                color: win.inkSoft
+                                font.family: uiFont; font.pixelSize: 13
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onEntered: view.setPlayersRow(parow.rowIndex)
+                                onClicked: parow.modelData.act === "new" ? view.newMatch() : view.closePage()
                             }
                         }
                     }
@@ -735,8 +902,10 @@ Window {
                     Text {
                         topPadding: 10
                         text: view.menuPage === "controls"
-                              ? "↑ ↓ choose   Enter add key   Backspace remove last   Esc back   Shift aims faster   Esc and 1–7 are fixed"
-                              : "↑ ↓ choose   ← → change   Enter confirm   1–7 or Tab weapons   Esc close"
+                              ? "↑ ↓ choose   Enter add key   Backspace remove last   Esc back   Shift aims faster   Esc and 1–8 are fixed"
+                              : view.menuPage === "players"
+                              ? "↑ ↓ choose   ← → Human, CPU skill or Off   Enter rename   Changes start with a new match   Esc back"
+                              : "↑ ↓ choose   ← → change   Enter confirm   1–8 or Tab weapons   Esc close"
                         color: win.inkSoft
                         font.family: uiFont; font.pixelSize: 12
                     }
