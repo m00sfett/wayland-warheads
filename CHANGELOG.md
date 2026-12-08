@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 — 2026-12-08 (beta)
+## 0.3.1 — 2026-12-08
 
 - CPUs no longer freeze the game for a moment when their turn starts: the search for their shot is
   spread over the thinking pause instead of running in one frame.
