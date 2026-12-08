@@ -2,8 +2,10 @@
 
 <img src="assets/wayland-warheads.png" width="96" align="right" alt="Wayland Warheads icon">
 
-A tiny retro artillery game that sits on top of your taskbar. Two pixel tanks sit on a
-destructible hill profile drawn as a transparent Wayland overlay right above your taskbar and take turns lobbing shells at each other. Your opponent is the CPU.
+A tiny retro artillery game that sits on top of your taskbar. Two tanks sit on a destructible
+landscape drawn as a transparent Wayland overlay right above your taskbar and take turns lobbing
+shells at each other, right across your desktop. Play against the CPU, or with up to four tanks
+in any mix of humans taking turns at one keyboard and CPU players from Rookie to Ace.
 
 ## Requirements
 
@@ -12,14 +14,13 @@ destructible hill profile drawn as a transparent Wayland overlay right above you
 - Python 3.11+, PySide6, numpy and layer-shell-qt. On Arch/CachyOS:
 
 ```bash
-sudo pacman -S pyside6 python-numpy layer-shell-qt
+sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 ```
 
 ## Running
 
 ```bash
-./wayland-warheads                 # you vs. the CPU
-./wayland-warheads --hard          # a sharper-shooting CPU
+./wayland-warheads                 # you vs. the CPU (more players under Options → Players)
 ./wayland-warheads --demo          # CPU vs. CPU
 ./wayland-warheads --screen DP-1   # pick a screen (default: the largest one)
 ```
@@ -28,17 +29,37 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt
 
 | Key | Action |
 |---|---|
-| ← / → | barrel angle |
+| ← / → | barrel angle (0° at the horizon to 90° straight up, down to −15°) |
 | ↑ / ↓ | shot power (hold Shift for faster) |
-| A / D | drive (limited fuel per turn) |
-| 1 / 2 / 3 | weapon: Shell, Big Bertha, Triple Shot |
-| Space | fire |
+| A / D | drive (limited fuel per turn); player 2 – 4: J / L, F / H, , / . |
+| 1 – 9, Tab | weapon: Mini Shell, Shell, Triple Shot, Big Bertha, Quake, Quake L, Laser, Nuke, Interceptors |
+| Space / Enter | fire |
+| Esc / O | options (pauses the game) |
+| M | mute |
 | N | new round |
-| Esc / Q | quit |
+| S | fast-forward once only CPUs are left |
+| Q | quit |
 
-If the keys don't respond, click the hill strip once. The strip docks right on top of your
-taskbar (it respects the panel's reserved space), so the taskbar stays usable; windows behind
-the strip can't be clicked while the game is running.
+All keys except Esc and 1 – 9 can be changed under Options → Controls, several per action.
+
+While another tank's shot is in the air you can dodge with your drive keys, using the fuel left
+from your turn. Fuel burned dodging is missing from your next turn.
+
+The wind holds until every tank has had its turn, then changes by at most 2; the HUD shows the
+range for the next cycle. The Nuke is not fired but armed: Fire locks angle and power and ends
+your turn, and on your next turn Fire launches it, nothing else. An armed tank can't move, and any
+hit on it sets the nuke off where it stands. Interceptors (once per round) also take a turn: until
+your next turn they shoot down the first foreign shell that comes close. The Laser gets through.
+
+Shells, Triple Shots and Big Berthas hit a little harder the faster they land, and a little harder
+again when they come down steeply.
+
+If the keys don't respond, click the ground once. Only the ground, the tanks and the HUD bar take
+clicks; everything above stays click-through, so you can keep using your desktop. On KDE Plasma
+the game follows a floating panel and sits right on top of it.
+
+Settings live in `~/.config/wayland-warheads/settings.json`, generated sounds in
+`~/.cache/wayland-warheads/`.
 
 ## Tests
 
@@ -48,8 +69,9 @@ python3 -m unittest discover -s tests
 
 ## Status
 
-Beta. No sound yet.
+Beta.
 
 ## License
 
-[GNU Affero General Public License v3.0](LICENSE)
+[GNU Affero General Public License v3.0](LICENSE). The bundled Fira Sans Condensed font is under
+the [SIL Open Font License](assets/fonts/OFL.txt).
