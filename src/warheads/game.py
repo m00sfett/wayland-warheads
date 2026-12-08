@@ -27,8 +27,54 @@ TURN_ANGLE_SPEED = 40.0
 TURN_POWER_SPEED = 25.0
 MAX_PARTICLES = 1800
 
+# Key bindings use Qt key codes (plain ints, so this module stays Qt-free).
+K_ESC, K_TAB, K_BACKTAB, K_RETURN, K_ENTER = 0x01000000, 0x01000001, 0x01000002, 0x01000004, 0x01000005
+K_LEFT, K_UP, K_RIGHT, K_DOWN = 0x01000012, 0x01000013, 0x01000014, 0x01000015
+KEY_ACTIONS = (("aim_left", "Aim left"), ("aim_right", "Aim right"), ("power_up", "Power up"),
+               ("power_down", "Power down"), ("drive_left", "Drive left"), ("drive_right", "Drive right"),
+               ("fire", "Fire"), ("next_weapon", "Next weapon"), ("prev_weapon", "Previous weapon"),
+               ("menu", "Options"), ("mute", "Mute"), ("new_round", "New round"), ("quit", "Quit"))
+DEFAULT_KEYS = {"aim_left": [K_LEFT], "aim_right": [K_RIGHT], "power_up": [K_UP], "power_down": [K_DOWN],
+                "drive_left": [ord("A")], "drive_right": [ord("D")], "fire": [ord(" "), K_RETURN, K_ENTER],
+                "next_weapon": [K_TAB], "prev_weapon": [K_BACKTAB], "menu": [ord("O")], "mute": [ord("M")],
+                "new_round": [ord("N")], "quit": [ord("Q")]}
+MAX_KEYS = 4
+# Esc always opens the menu and 1-7 pick weapons; modifiers (Shift = fine/fast aim) can't be bound
+RESERVED_KEYS = {K_ESC} | {ord(str(i)) for i in range(1, 8)}
+MODIFIER_KEYS = {0x01000020, 0x01000021, 0x01000022, 0x01000023, 0x01000024, 0x01001103}
+
+
+def clean_keys(raw):
+    """Validate key bindings; an action with no valid keys falls back to its defaults."""
+    out, used = {}, set()
+    raw = raw if isinstance(raw, dict) else {}
+    for action, _ in KEY_ACTIONS:
+        keys = []
+        vals = raw.get(action)
+        for k in vals if isinstance(vals, list) else []:
+            if isinstance(k, int) and not isinstance(k, bool) and 0 < k < 0x7FFFFFFF \
+                    and k not in RESERVED_KEYS | MODIFIER_KEYS and k not in used and len(keys) < MAX_KEYS:
+                keys.append(k)
+                used.add(k)
+        if action not in raw or not isinstance(vals, list):
+            keys = [k for k in DEFAULT_KEYS[action] if k not in used]
+            used.update(keys)
+        out[action] = keys
+    return out
+
+
+def bind_key(keys, action, key):
+    """Return new bindings with `key` added to `action` (and taken away from any other action)."""
+    if key in RESERVED_KEYS or key in MODIFIER_KEYS or action not in keys:
+        return keys
+    new = {a: [k for k in ks if k != key] for a, ks in keys.items()}
+    new[action] = (new[action] + [key])[-MAX_KEYS:]
+    return new
+
+
 DEFAULTS = {"difficulty": "normal", "terrain": "hills", "pixel": 1, "unlock": "rounds",
-            "edges": "vanish", "ghost": True, "effects": "full", "volume": 70, "mute": False}
+            "edges": "vanish", "ghost": True, "effects": "full", "volume": 70, "mute": False,
+            "keys": DEFAULT_KEYS}
 CHOICES = {"difficulty": ["rookie", "normal", "hard", "veteran", "ace"],
            "terrain": ["flat", "hills", "mountains", "insane"],
            "pixel": [1, 2, 3],
@@ -46,9 +92,12 @@ AIM = {"rookie": (1.8, 0.92, 0.75), "normal": (1.0, 0.72, 0.22), "hard": (0.5, 0
 def clean_settings(raw):
     """Validate settings from an untrusted source (config file); unknown keys are dropped."""
     out = dict(DEFAULTS)
+    out["keys"] = clean_keys(raw.get("keys") if isinstance(raw, dict) else None)
     if not isinstance(raw, dict):
         return out
     for k, v in raw.items():
+        if k == "keys":
+            continue
         if k == "volume":
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 out[k] = int(min(100, max(0, v)))
@@ -76,11 +125,11 @@ WEAPONS = (
     Weapon("Shell", 16, 45),
     Weapon("Triple Shot", 12, 28, count=3, spread=5, ammo=3),
     Weapon("Big Bertha", 28, 60, ammo=2, unlock=2, shake=5),
-    Weapon("Quake S", 10, 8, ammo=2, unlock=2, kind="quake", quake=(300, 140, 45), shake=6),
-    Weapon("Quake M", 12, 8, ammo=1, unlock=4, kind="quake", quake=(700, 200, 70), shake=9),
+    Weapon("Quake", 11, 8, ammo=2, unlock=3, kind="quake", quake=(560, 170, 60), shake=8),
     Weapon("Quake L", 14, 8, ammo=1, unlock=6, kind="quake", quake=(0, 260, 95), shake=12),
     Weapon("Nuke", 190, 115, ammo=1, unlock=6, kind="nuke", shake=16),
 )
+MINI, SHELL, TRIPLE, BERTHA, QUAKE, QUAKE_L, NUKE = range(len(WEAPONS))
 NUKE_LEN = 4.5
 
 
@@ -146,6 +195,7 @@ class Effect:
     shake: float = 0.0       # screen px peak
     blocking: bool = True
     style: str = ""           # weapon kind for blasts
+    speed: float = 0.0        # quake wave speed, game px/s
 
 
 def generate_heights(w, h, terrain, rng):
@@ -189,6 +239,7 @@ class World:
         self.climb = CLIMB.get(s, 2)
         self.version = 0
         self.dirty = None    # (x0, x1) columns changed since the last render, or None
+        self.quake_phase = None
 
     def touch(self, x0=0, x1=None):
         x1 = self.w if x1 is None else x1
@@ -301,25 +352,27 @@ class World:
         sub[d2 <= r * r] = AIR
         self.touch(x0, x1)
 
-    def shatter(self, x0, x1, depth, drop, rng):
-        """Quake: knock out about `drop` rows (game px) per chunk of columns from the top `depth`
-        rows, and crack the ground. Chunks sink by different amounts, so the ground turns jagged."""
+    def shatter(self, x0, x1, depth, drop, rng, fissure=True):
+        """Quake: cut out a layer of about `drop` rows (game px) low in the top `depth` rows, so
+        the ground above sinks as one piece, and crack it. The drop varies smoothly along the
+        quake with a little jitter per chunk: stepped, broken ground instead of noise."""
         x0, x1 = max(0, int(x0)), min(self.w, int(x1))
+        sinks = []
         if x0 >= x1:
-            return
-        nprng = np.random.default_rng(rng.randrange(1 << 30))
+            return sinks
         chunk = max(2, round(10 / self.scale))
-        phase = rng.uniform(0, 6.3)
+        if self.quake_phase is None:
+            self.quake_phase = rng.uniform(0, 6.3)
         for c0 in range(x0, x1, chunk):
             c1 = min(x1, c0 + chunk)
             top = max(self.surface(c) for c in range(c0, c1))
             lo = max(0, int(top - depth))
-            wob = (0.8 + 0.2 * math.sin(c0 / max(4, 50 / self.scale) + phase)) * nprng.uniform(0.8, 1.2)
-            k = min(top - lo, int(drop * wob))
+            wob = 0.8 + 0.2 * math.sin(c0 / max(4, 160 / self.scale) + self.quake_phase)
+            k = min(int((top - lo) * 0.6), int(drop * wob * rng.uniform(0.92, 1.08)))
             if k > 0:
-                self.mat[nprng.choice(np.arange(lo, top), k, replace=False), c0:c1] = AIR
+                sinks.append([c0, c1, lo, k])
         # vertical fissures
-        for c in range(x0, x1, max(6, int(48 / self.scale))):
+        for c in (range(x0, x1, max(6, int(48 / self.scale))) if fissure else ()):
             x, y = c + rng.uniform(-4, 4), self.surface(c)
             for _ in range(int(depth * 1.1)):
                 xi = int(x)
@@ -330,6 +383,20 @@ class World:
                 x += rng.choice((-1, 0, 0, 1))
                 y -= 1
         self.touch(x0, x1)
+        return sinks
+
+    def sink(self, s, step):
+        """Lower columns s = [c0, c1, lo, remaining] by up to `step` rows as one rigid block, eating
+        the layer at row lo. Returns the rows still to go."""
+        c0, c1, lo, rem = s
+        d = int(min(rem, step))
+        if d > 0:
+            sub = self.mat[lo:, c0:c1]
+            sub[:-d] = sub[d:].copy()
+            sub[-d:] = AIR
+            self.touch(c0, c1)
+        s[3] = rem - d
+        return s[3]
 
     def settle(self, x0, x1, tanks, passes=2):
         """Let loose material in columns x0..x1 fall; tanks block it. Returns True if anything moved."""
@@ -438,6 +505,7 @@ class Game:
         self.wind = r.uniform(-0.5, 0.5) * S_WIND
         self.projectiles, self.effects, self.particles, self.timers = [], [], [], []
         self.collapse = None
+        self.quakes = []
         self.turn = r.randrange(2)
         self.message = ""
         self.winner = None
@@ -481,20 +549,19 @@ class Game:
         dist = abs(me.x - enemy.x) * self.world.scale
         options = []
         # the nuke only once it has ranged in, so it can't erase you on its first turn
-        if self.usable(me, 7) and me.shots >= 1 and dist > 520 and r.random() < (0.4 if smart else 0.25):
-            options.append(7)
-        if self.usable(me, 6) and lead > 25 and r.random() < 0.5:
-            options.append(6)
+        if self.usable(me, NUKE) and me.shots >= 1 and dist > 520 and r.random() < (0.4 if smart else 0.25):
+            options.append(NUKE)
+        if self.usable(me, QUAKE_L) and lead > 25 and r.random() < 0.5:
+            options.append(QUAKE_L)
         if smart and me.shots >= 1 and r.random() < 0.5:
-            options.append(0)
-        for i in (5, 4):
-            if self.usable(me, i) and lead > 10 and dist > WEAPONS[i].quake[0] * 0.75 and r.random() < 0.3:
-                options.append(i)
-        if self.usable(me, 3) and enemy.hp > 40 and r.random() < 0.35:
-            options.append(3)
-        if self.usable(me, 2) and r.random() < 0.2:
-            options.append(2)
-        weapon = options[0] if options else 1
+            options.append(MINI)
+        if self.usable(me, QUAKE) and lead > 10 and dist > WEAPONS[QUAKE].quake[0] * 0.75 and r.random() < 0.3:
+            options.append(QUAKE)
+        if self.usable(me, BERTHA) and enemy.hp > 40 and r.random() < 0.35:
+            options.append(BERTHA)
+        if self.usable(me, TRIPLE) and r.random() < 0.2:
+            options.append(TRIPLE)
+        weapon = options[0] if options else SHELL
         a, p, _ = best_shot(self.world, me, enemy, self.wind, self.tanks, WEAPONS[weapon])
         start, decay, floor = AIM.get(level, AIM["normal"])
         s = max(floor, start * decay ** me.shots)
@@ -521,7 +588,7 @@ class Game:
         if self.state != "aim" or not t.alive:
             return
         if not self.usable(t, t.weapon):
-            t.weapon = 1
+            t.weapon = SHELL
         w = WEAPONS[t.weapon]
         if t.ammo[t.weapon] > 0:
             t.ammo[t.weapon] -= 1
@@ -574,6 +641,7 @@ class Game:
                 self.timers.remove(tm)
                 tm[1]()
         self._fly(dt)
+        self._quakes(dt)
         for e in list(self.effects):
             e.t += dt
             if e.t >= e.dur:
@@ -583,7 +651,7 @@ class Game:
         settled = self._fall(dt)
         if self.state == "aim" and not t.alive:
             self.state = "flying"     # died while driving (fall damage): end the turn normally
-        busy = self.projectiles or self.timers or self.collapse or any(e.blocking for e in self.effects)
+        busy = self.projectiles or self.timers or self.collapse or self.quakes or any(e.blocking for e in self.effects)
         if self.state == "flying" and not busy and settled:
             self._end_turn()
         elif self.state == "over" and self.timer <= 0:
@@ -662,7 +730,7 @@ class Game:
             x = self.rng.uniform(c["x0"], c["x1"])
             self._particle(x, self.world.surface(x) + 1, self.rng.uniform(-6, 6), self.rng.uniform(2, 10),
                            1.6, 0xFF9A7A55, "dust", self.rng.uniform(6, 12))
-        if not moved or c["t"] > 6:
+        if (not moved and not self.quakes) or c["t"] > 6:
             self.collapse = None
             for t in self.tanks:   # damage for the whole drop, not each little step
                 if t.fall_from is not None and t.vy == 0:
@@ -692,9 +760,9 @@ class Game:
                 t.y += t.vy * dt
                 if t.y <= g:
                     t.y, t.vy = g, 0.0
-                    if self.collapse is None:
+                    if self.collapse is None and not self.quakes:
                         self._land(t)
-            elif t.fall_from is not None and self.collapse is None:
+            elif t.fall_from is not None and self.collapse is None and not self.quakes:
                 self._land(t)
         return settled
 
@@ -757,19 +825,60 @@ class Game:
                     self.hurt(t, weapon.damage * (0.35 + 0.65 * frac))
 
     def _quake(self, x, y, weapon, direct):
+        """Start a quake: a wave runs outwards from the impact and cracks the ground where it passes."""
         wd = self.world
         width, depth, drop = weapon.quake
         half = (width / 2 / wd.scale) if width else wd.w
-        x0, x1 = x - half, x + half
+        speed = (650 if width else 1300) / wd.scale
         wd.crater(x, y, weapon.radius / wd.scale)
-        wd.shatter(x0, x1, depth / wd.scale, drop / wd.scale, self.rng)
-        dur = 1.4 + 0.8 * (half * 2 * wd.scale / 3000)
-        self.effects.append(Effect("quake", x, y, half, dur, shake=weapon.shake))
-        self.events.append(("quake", min(1.0, half * 2 * wd.scale / 3000 + 0.3)))
+        self.quakes.append({"x": x, "half": half, "depth": depth / wd.scale, "drop": drop / wd.scale,
+                            "speed": speed, "t": 0.0, "done": 0, "chunk": max(2, round(10 / wd.scale)),
+                            "sinks": []})
+        self.effects.append(Effect("quake", x, y, half, min(half, wd.w) / speed + 1.3, shake=weapon.shake,
+                                   speed=speed))
+        self.events.append(("quake", 1.0 if not width else 0.4))
         if direct is not None:
             self.hurt(direct, weapon.damage)
+        self.loosen(x - 4, x + 4, dust=True)
 
-        self.timers.append([0.55, lambda: self.loosen(x0, x1, dust=True)])
+    def _quakes(self, dt):
+        wd, rng = self.world, self.rng
+        for q in list(self.quakes):
+            q["t"] += dt
+            reach = min(q["half"], q["t"] * q["speed"])
+            ch = q["chunk"]
+            n = int(reach // ch) + 1
+            for i in range(q["done"], n):
+                for c0 in (q["x"] - (i + 1) * ch, q["x"] + i * ch):
+                    c1 = c0 + ch
+                    if c1 <= 0 or c0 >= wd.w:
+                        continue
+                    q["sinks"] += wd.shatter(c0, c1, q["depth"], q["drop"], rng, fissure=i % 5 == 0)
+                    cx = c0 + ch / 2
+                    top = wd.surface(cx)
+                    for _ in range(2):     # clods thrown up by the passing wave
+                        self._particle(cx + rng.uniform(-ch, ch) / 2, top + 1, rng.uniform(-15, 15) / wd.scale,
+                                       rng.uniform(60, 140) / wd.scale, 1.2,
+                                       rng.choice((0xFF8A5A2B, 0xFF6B4220, 0xFF4E8F2E)), "debris",
+                                       rng.choice((1, 1, 2)))
+                    if rng.random() < 0.5:
+                        self._particle(cx, top + 2, rng.uniform(-8, 8), rng.uniform(4, 12), 1.8, 0xFF9A7A55,
+                                       "dust", rng.uniform(8, 14))
+                    for t in self.tanks:  # the wave jolts the tanks
+                        if c0 <= t.x < c1 and t.fall_from is None and t.vy == 0:
+                            t.y += 1
+                            t.vy = 70 / wd.scale
+            q["done"] = n
+            step = max(1, round(3 / wd.scale))     # ~180 screen px/s
+            left = []
+            for sk in q["sinks"]:
+                if wd.sink(sk, step) > 0:
+                    left.append(sk)
+                else:
+                    self.loosen(sk[0], sk[1], dust=True)   # crumbs from the cracks settle
+            q["sinks"] = left
+            if reach >= q["half"] and not q["sinks"]:
+                self.quakes.remove(q)
 
     def _ash(self, x):
         wd = self.world

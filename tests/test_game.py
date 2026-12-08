@@ -56,6 +56,23 @@ class TerrainTest(unittest.TestCase):
         self.assertNotIn("x", s)
         self.assertEqual(g.clean_settings("garbage"), g.DEFAULTS)
 
+    def test_key_bindings(self):
+        keys = g.clean_settings({})["keys"]
+        self.assertEqual(keys["fire"], [ord(" "), g.K_RETURN, g.K_ENTER])     # Space and Enter fire
+        bad = g.clean_settings({"keys": {"fire": [ord("1"), "x", True, ord("F"), ord("F")],
+                                         "quit": [ord("F")], "mute": "nope"}})["keys"]
+        self.assertEqual(bad["fire"], [ord("F")])          # reserved, junk and duplicates dropped
+        self.assertEqual(bad["quit"], [])                  # F already taken by fire
+        self.assertEqual(bad["mute"], [ord("M")])          # invalid entry -> default
+        moved = g.bind_key(keys, "fire", ord("A"))
+        self.assertIn(ord("A"), moved["fire"])
+        self.assertNotIn(ord("A"), moved["drive_left"])    # a key does only one thing
+        self.assertEqual(g.bind_key(keys, "fire", ord("3")), keys)          # weapon keys stay
+        many = keys
+        for c in "FGHJK":
+            many = g.bind_key(many, "fire", ord(c))
+        self.assertEqual(len(many["fire"]), g.MAX_KEYS)
+
 
 class DriveTest(unittest.TestCase):
     def game_on(self, wd):
@@ -154,7 +171,7 @@ class WeaponTest(unittest.TestCase):
     def test_nuke_wipes_area_and_scorches(self):
         gm = self.setup()
         t = gm.other
-        gm.explode(t.x, t.y, g.WEAPONS[7])
+        gm.explode(t.x, t.y, g.WEAPONS[g.NUKE])
         self.assertFalse(t.alive)
         self.assertTrue((gm.world.mat == g.SCORCH).any())
         self.assertTrue(any(e.kind == "nuke" for e in gm.effects))
@@ -166,7 +183,7 @@ class WeaponTest(unittest.TestCase):
         before = t.y
         hp = t.hp
         gm.state = "flying"
-        gm.explode(t.x, t.y - 1, g.WEAPONS[6])          # quake L: whole field
+        gm.explode(t.x, t.y - 1, g.WEAPONS[g.QUAKE_L])   # quake L: whole field
         for _ in range(60 * 12):
             gm.update(g.DT)
             if gm.state == "aim" or gm.state == "over":
@@ -195,9 +212,9 @@ class WeaponTest(unittest.TestCase):
         gm = g.Game(1200, 600, random.Random(3))
         t = gm.tanks[0]
         self.assertTrue(gm.unlocked(t, 0) and gm.unlocked(t, 2))
-        self.assertFalse(gm.unlocked(t, 3) or gm.unlocked(t, 7))
+        self.assertFalse(gm.unlocked(t, 3) or gm.unlocked(t, g.NUKE))
         gm.round_no = 6
-        self.assertTrue(gm.unlocked(t, 7))
+        self.assertTrue(gm.unlocked(t, g.NUKE))
         gm.opts["unlock"] = "wins"
         self.assertFalse(gm.unlocked(t, 3))
         gm.score[0] = 1
