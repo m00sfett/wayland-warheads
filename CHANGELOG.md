@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 — 2026-12-08
+
+- Story mode (Options → Mode): a campaign of six chapters on fields three to four screens wide. You
+  drive freely in real time; an enemy that sees you starts a fight in turns, and shooting one that
+  hasn't seen you is an ambush. Fights end when the enemies in them are gone or you stay out of
+  their sight for two turns.
+- Chapter goals: reach the flag, push the supply truck to the depot, topple radio masts, destroy
+  every enemy. Crates and fences break under the tracks, rocks and walls need shells, barrels go
+  up, trees and masts topple when you push the barrel high against them, and a felled tree bridges
+  a gap. Mines hide under the snow until the plow uncovers them.
+- Enemies: scouts, tanks, patrols, mortars, bunkers and a fortress. Pickups: repair kit, ammo,
+  armor plate, snow chains and scrap. Scrap from wrecks buys engine, armor, fuel tank and plow
+  blade upgrades in the workshop between chapters. Every chapter unlocks another weapon,
+  the last one two.
+- Story level Easy, Medium or Hard; progress, scrap and upgrades are saved.
+- Holes are no trap in the story: a barrel dug into a rise rides up instead of stopping the tank, and
+  after a short push the tracks bite over a dirt wall as high as the hull. Rocks, stone walls and
+  anything taller still need a shell, and the game says so.
+
 ## 0.4.0 — 2026-12-08
 
 - Driving gets easier: tanks speed up over a fraction of a second and roll out briefly when you let

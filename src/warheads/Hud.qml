@@ -44,8 +44,7 @@ Rectangle {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: win.hud.me ? (win.hud.me.team ? "Team " + win.hud.me.team + " · " : "")
-                          + win.hud.me.score + (win.hud.me.score === 1 ? " win" : " wins") : ""
+                    text: win.hud.me ? win.hud.me.tag : ""
                     color: win.inkSoft
                     font.family: uiFont; font.pixelSize: 12; font.weight: Font.DemiBold
                 }
@@ -196,7 +195,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             Label {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Round"
+                text: win.hud.roundLabel || "Round"
             }
             Value {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -310,6 +309,7 @@ Rectangle {
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
+                        visible: foe.modelData.score >= 0
                         text: foe.modelData.score + "W"
                         color: win.inkSoft
                         font.family: uiFont; font.pixelSize: 11; font.weight: Font.DemiBold
@@ -318,7 +318,7 @@ Rectangle {
                     Meter {
                         anchors.verticalCenter: parent.verticalCenter
                         width: (win.hud.tanks || []).length > 1 ? 70 : 120
-                        value: foe.modelData.hp / 100
+                        value: foe.modelData.hp / (foe.modelData.max || 100)
                         fill: foe.modelData.hp > 30 ? foe.modelData.color : win.amber
                     }
                 }

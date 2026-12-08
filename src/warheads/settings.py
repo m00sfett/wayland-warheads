@@ -7,11 +7,20 @@ KINDS = ["human"] + LEVELS + ["off"]
 DEFAULT_PLAYERS = [{"name": "YOU", "kind": "human", "team": "A"}, {"name": "CPU", "kind": "normal", "team": "A"},
                    {"name": "CPU 3", "kind": "off", "team": "B"}, {"name": "CPU 4", "kind": "off", "team": "B"}]
 TEAMS = ("A", "B")
+# story difficulty: CPU skill, enemy hit points, damage you take, hit points a repair kit gives back
+STORY_LEVELS = {"easy": {"cpu": "rookie", "hp": 0.75, "taken": 0.7, "heal": 50},
+                "medium": {"cpu": "normal", "hp": 1.0, "taken": 1.0, "heal": 40},
+                "hard": {"cpu": "veteran", "hp": 1.3, "taken": 1.25, "heal": 30}}
+STORY_UPGRADES = ("engine", "armor", "tank", "plow")
+STORY_CHAPTERS = 6
+UPGRADE_MAX = 3
+DEFAULT_STORY = {"chapter": 0, "scrap": 0, "up": {k: 0 for k in STORY_UPGRADES}, "shop": False}
 COLORS = (0xFF5CE65C, 0xFFF05050, 0xFF58A8FF, 0xFFE8C440)
 NAME_LEN = 10
 DEFAULTS = {"players": DEFAULT_PLAYERS, "terrain": "hills", "pixel": 1, "unlock": "rounds",
             "edges": "vanish", "ghost": True, "effects": "full", "volume": 70, "mute": False,
-            "teams": "off", "snow": "light", "keys": DEFAULT_KEYS}
+            "teams": "off", "snow": "light", "keys": DEFAULT_KEYS,
+            "mode": "battle", "story_level": "medium", "story": DEFAULT_STORY}
 CHOICES = {"terrain": ["flat", "hills", "mountains", "insane"],
            "pixel": [1, 2, 3],
            "unlock": ["rounds", "wins", "all"],
@@ -20,7 +29,9 @@ CHOICES = {"terrain": ["flat", "hills", "mountains", "insane"],
            "effects": ["full", "reduced"],
            "teams": ["off", "sides", "random"],
            "snow": ["off", "light", "medium", "heavy"],
-           "mute": [False, True]}
+           "mute": [False, True],
+           "mode": ["battle", "story"],
+           "story_level": list(STORY_LEVELS)}
 
 
 def clean_name(v, fallback):
@@ -56,16 +67,29 @@ def make_lineup(players, teams):
     return on
 
 
+def _count(v, hi):
+    return int(min(hi, max(0, v))) if isinstance(v, int) and not isinstance(v, bool) else 0
+
+
+def clean_story(raw):
+    """Saved campaign progress: chapter, scrap and upgrade levels."""
+    raw = raw if isinstance(raw, dict) else {}
+    up = raw.get("up") if isinstance(raw.get("up"), dict) else {}
+    return {"chapter": _count(raw.get("chapter"), STORY_CHAPTERS - 1), "scrap": _count(raw.get("scrap"), 9999),
+            "up": {k: _count(up.get(k), UPGRADE_MAX) for k in STORY_UPGRADES}, "shop": raw.get("shop") is True}
+
+
 def clean_settings(raw):
     """Validate settings from an untrusted source (config file); unknown keys are dropped."""
     out = dict(DEFAULTS)
     raw_d = raw if isinstance(raw, dict) else {}
     out["keys"] = clean_keys(raw_d.get("keys"))
     out["players"] = clean_players(raw_d.get("players"), raw_d.get("difficulty"))   # 0.1: one CPU skill
+    out["story"] = clean_story(raw_d.get("story"))
     if not isinstance(raw, dict):
         return out
     for k, v in raw.items():
-        if k in ("keys", "players"):
+        if k in ("keys", "players", "story"):
             continue
         if k == "volume":
             if isinstance(v, (int, float)) and not isinstance(v, bool):

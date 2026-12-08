@@ -32,7 +32,7 @@ class Snow:
         self.cap = wd.th       # deepest snow, about one tank height
         self.hull_cap = S_HULL_SNOW / wd.scale
         self.angles = {}
-        k = round(SNOW_SEED[game.opts["snow"]] / wd.scale)
+        k = round(SNOW_SEED[game.snow_level()] / wd.scale)
         if k:
             solid = wd.mat != AIR
             tops = np.where(solid.any(axis=0), wd.h - np.argmax(solid[::-1], axis=0), 0)
@@ -42,10 +42,11 @@ class Snow:
 
     @property
     def level(self):
-        return self.gm.opts["snow"]
+        return self.gm.snow_level()
 
     def wanted(self):
-        return int(SNOW_FLAKES.get(self.level, 0) * self.gm.sw * self.gm.sh / 1e6)
+        wd = self.gm.world     # the whole field, also when it is wider than the screen
+        return int(SNOW_FLAKES.get(self.level, 0) * wd.w * wd.scale * self.gm.sh / 1e6)
 
     def add(self, x, y, vx, vy):
         x, y = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(y, float))
@@ -146,7 +147,7 @@ class Snow:
         storm = abs(gm.wind) / S_WIND
         if storm > 0.5 and self.level != "off":    # strong wind lifts loose snow off the ground
             lift = []
-            for c in self.rng.integers(0, wd.w, int((storm - 0.5) * 2 * 40 * gm.sw / 1e3 * SNOW_FLUSH)):
+            for c in self.rng.integers(0, wd.w, int((storm - 0.5) * 2 * 40 * wd.w * wd.scale / 1e3 * SNOW_FLUSH)):
                 top = wd.surface(c)
                 ridge = all(top >= wd.surface(n) for n in (c - 1, c + 1) if 0 <= n < wd.w)
                 if ridge and 0 < top <= wd.h and wd.mat[top - 1, c] == SNOW:   # wind takes the crests

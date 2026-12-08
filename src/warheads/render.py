@@ -40,6 +40,11 @@ class Painting:
         if gm is None:
             return
         painter.setRenderHint(QPainter.Antialiasing, True)
+        cam = self.cam_px(gm)
+        painter.save()
+        painter.translate(-cam, 0)      # story fields are wider than the screen
+        if hasattr(gm, "props"):
+            self.draw_story(painter, gm)
         for t in gm.tanks:
             self.draw_tank(painter, gm, t)
         if self._settings["ghost"]:
@@ -64,6 +69,13 @@ class Painting:
             look = WEAPON_LOOK[WEAPONS.index(p.weapon)]
             self.draw_trail(painter, p.trail, look[0], 2.2 if look[2] >= 7 else 1.6, False)
             self.draw_projectile(painter, p)
+        painter.restore()
+        if hasattr(gm, "engaged"):
+            self.draw_offscreen(painter, gm, cam)
+
+    def cam_px(self, gm):
+        """Camera offset in screen px, on whole game pixels so terrain and sprites move together."""
+        return int(round(getattr(gm, "cam", 0.0))) * gm.world.scale
 
     def draw_trail(self, p, trail, color, width, dashed):
         if len(trail) < 2:
@@ -153,6 +165,12 @@ class Painting:
 
         p.setRenderHint(QPainter.Antialiasing, False)
         y = int(round(t.y))
+        if t.kind != "tank":
+            self.draw_bunker(p, gm, t, blk, x0, y, body)
+            p.setRenderHint(QPainter.Antialiasing, True)
+            if t.alive:
+                self.draw_tank_marks(p, gm, t, x0, y, body)
+            return
         if t.alive:     # barrel first, so the turret overlaps its root
             a = math.radians(t.angle)
             bt = max(1, round(4 / s))
@@ -193,15 +211,20 @@ class Painting:
             blk(x0 - half + 2, shoulder, sw, cap, HULL_SNOW)
             blk(x0 + half - 1 - sw, shoulder, sw, cap, HULL_SNOW)
         p.setRenderHint(QPainter.Antialiasing, True)
-        if not t.alive:
-            return
+        if t.alive:
+            self.draw_tank_marks(p, gm, t, x0, y, body)
+
+    def draw_tank_marks(self, p, gm, t, x0, y, body):
+        """Health bar, team badge, shield dome, nuke warning and the turn marker above a tank."""
+        wd, s = gm.world, gm.world.scale
+        half, base = wd.half, self.height()
         cx = x0 * s
         top = base - (y + wd.pivot + wd.barrel) * s - 14
         bw = 2 * half * s
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 150))
         p.drawRoundedRect(QRectF(cx - bw / 2 - 1, top - 1, bw + 2, 6), 3, 3)
-        if t.team:   # team badge left of the health bar
+        if t.team in TEAM_COLORS:   # team badge left of the health bar
             box = QRectF(cx - bw / 2 - 17, top - 5, 13, 13)
             p.setBrush(TEAM_COLORS[t.team])
             p.drawRoundedRect(box, 3, 3)
@@ -211,7 +234,7 @@ class Painting:
             p.setPen(Qt.NoPen)
         hpc = body if t.hp > 30 else QColor(255, 176, 56)
         p.setBrush(hpc)
-        p.drawRoundedRect(QRectF(cx - bw / 2, top, max(2.0, bw * t.hp / 100), 4), 2, 2)
+        p.drawRoundedRect(QRectF(cx - bw / 2, top, max(2.0, bw * min(1.0, t.hp / t.max_hp)), 4), 2, 2)
         if t.shield:     # interceptors up: faint dome
             r = (wd.half + 10) * s
             pulse = 0.5 + 0.5 * math.sin(self.time * 4)
@@ -246,7 +269,8 @@ class Painting:
         s, base = gm.world.scale, self.height()
         sz = max(2, s)
         xs, ys = (sn.x * s).astype(int), (base - sn.y * s).astype(int)
-        on = (ys >= 0) & (ys < base)
+        cam = self.cam_px(gm)
+        on = (ys >= 0) & (ys < base) & (xs >= cam - sz) & (xs < cam + self.width())
         rects = [QRect(x, y, sz, sz) for x, y in zip(xs[on].tolist(), ys[on].tolist())]
         p.setRenderHint(QPainter.Antialiasing, False)
         p.setPen(Qt.NoPen)
@@ -457,3 +481,155 @@ class Painting:
             ry = top_y + (gy - top_y) * 0.45
             p.drawEllipse(QPointF(cx, ry), stem_w * (2 + 2.5 * k), stem_w * (0.5 + 0.5 * k))
             p.setPen(Qt.NoPen)
+
+    # --- story mode ---------------------------------------------------------
+    def draw_bunker(self, p, gm, t, blk, x0, y, body):
+        """Bunkers and the fortress: concrete with a gun slit; the fortress gets battlements and a flag."""
+        wd, s = gm.world, gm.world.scale
+        half, th = wd.half, wd.th
+        alive = t.alive
+        conc = body if alive else QColor(58, 58, 58)
+        if alive:      # a short, thick gun out of the slit
+            a = math.radians(t.angle)
+            bt = max(2, round(6 / s))
+            for i in range(2, int(wd.barrel * 0.8) + 1):
+                bx, by = x0 + i * math.cos(a), y + wd.pivot + i * math.sin(a)
+                blk(int(bx) - bt // 2, int(by) - bt // 2, bt, bt, QColor(90, 90, 86))
+        for j in range(th):
+            f = j / th
+            w = half if f < 0.75 else half - max(1, round(half * 0.2))
+            col = conc.darker(130) if f < 0.12 else conc.lighter(112) if f > 0.88 else conc
+            blk(x0 - w, y + j, 2 * w + 1, 1, col)
+        slit = y + int(th * 0.62)
+        blk(x0 - half + 3, slit, 2 * half - 5, max(1, round(3 / s)), QColor(20, 18, 16))
+        if t.kind == "fortress":
+            step = max(2, round(8 / s))
+            for bx in range(x0 - half, x0 + half, 2 * step):
+                blk(bx, y + th, step, max(1, round(5 / s)), conc.lighter(108))
+            if alive:
+                pole = max(4, round(22 / s))
+                blk(x0 + half - 2, y + th, 1, pole, QColor(60, 50, 40))
+                blk(x0 + half - 1 - max(3, round(12 / s)), y + th + pole - max(2, round(7 / s)),
+                    max(3, round(12 / s)), max(2, round(7 / s)), QColor(200, 40, 30))
+
+    def draw_story(self, p, gm):
+        wd, s, H = gm.world, gm.world.scale, self.height()
+        p.setPen(Qt.NoPen)
+        # the flag at the end of the field and the depot marker
+        for x, col, label in ((gm.exit_x, QColor(255, 194, 74), "EXIT"),
+                              (gm.depot_x, QColor(120, 200, 255), "DEPOT")):
+            if not x:
+                continue
+            gx, gy = x * s, H - wd.surface(x) * s
+            p.fillRect(QRectF(gx - 1.5, gy - 70, 3, 70), QColor(60, 48, 36))
+            wave = 3 * math.sin(self.time * 3 + x)
+            p.setBrush(col)
+            p.drawPolygon(QPolygonF([QPointF(gx + 1.5, gy - 70), QPointF(gx + 34, gy - 62 + wave),
+                                     QPointF(gx + 1.5, gy - 52)]))
+            p.setFont(self.badge_font)
+            p.setPen(QColor(27, 19, 12))
+            p.drawText(QRectF(gx + 2, gy - 68, 26, 14), Qt.AlignCenter, label[:4] if label == "EXIT" else "")
+            p.setPen(Qt.NoPen)
+            if label == "DEPOT":
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(120, 200, 255, 160), 2, Qt.DashLine))
+                p.drawLine(QPointF(gx, gy), QPointF(gx + 90, gy))
+                p.setPen(Qt.NoPen)
+        for pr in gm.props:
+            self.draw_prop(p, gm, pr)
+        for it in gm.items:
+            if it.alive:
+                self.draw_item(p, gm, it)
+
+    def draw_prop(self, p, gm, pr):
+        s, H = gm.world.scale, self.height()
+        bx, by = pr.x * s, H - pr.y * s
+        w, h = pr.w * s, pr.h * s
+        p.save()
+        p.translate(bx, by)
+        if pr.fall >= 0:
+            p.rotate(pr.dir * 90 * min(1.0, pr.fall) ** 2)
+        if pr.kind == "barrel":
+            p.setBrush(QColor(196, 52, 36))
+            p.drawRoundedRect(QRectF(-w, -h, 2 * w, h), 2, 2)
+            p.fillRect(QRectF(-w, -h * 0.72, 2 * w, 2), QColor(240, 200, 60))
+            p.fillRect(QRectF(-w, -h * 0.36, 2 * w, 2), QColor(240, 200, 60))
+        elif pr.kind == "truck":
+            p.setBrush(QColor(104, 112, 72))
+            p.drawRect(QRectF(-w, -h, w * 1.35, h * 0.82))                    # cargo box
+            p.setBrush(QColor(84, 92, 58))
+            p.drawRect(QRectF(w * 0.4, -h * 0.7, w * 0.6, h * 0.52))         # cab
+            p.fillRect(QRectF(w * 0.55, -h * 0.64, w * 0.35, h * 0.2), QColor(170, 205, 230))
+            p.setBrush(QColor(36, 34, 32))
+            r = h * 0.2
+            for wx in (-w * 0.65, -w * 0.15, w * 0.7):
+                p.drawEllipse(QPointF(wx, -r), r, r)
+        elif pr.kind == "tree":
+            p.fillRect(QRectF(-w, -h * 0.35, 2 * w, h * 0.35), QColor(96, 64, 38))
+            for k in range(4):        # tiers of a fir, snow on each
+                y0 = -h * (0.25 + 0.19 * k)
+                half = h * (0.2 - 0.04 * k)
+                p.setBrush(QColor(38, 92, 52))
+                p.drawPolygon(QPolygonF([QPointF(-half, y0), QPointF(half, y0), QPointF(0, y0 - h * 0.24)]))
+                p.setBrush(QColor(240, 245, 250))
+                p.drawPolygon(QPolygonF([QPointF(-half * 0.45, y0 - h * 0.13), QPointF(half * 0.45, y0 - h * 0.13),
+                                         QPointF(0, y0 - h * 0.24)]))
+        elif pr.kind == "mast":
+            pen = QPen(QColor(170, 170, 176), 1.6)
+            p.setPen(pen)
+            p.drawLine(QPointF(-w * 2, 0), QPointF(0, -h))
+            p.drawLine(QPointF(w * 2, 0), QPointF(0, -h))
+            for k in range(1, 8):
+                y = -h * k / 8
+                half = w * 2 * (1 - k / 8)
+                p.drawLine(QPointF(-half, y), QPointF(half, y))
+            p.setPen(Qt.NoPen)
+            lit = int(self.time * 2) % 2 == 0
+            p.setBrush(QColor(255, 60, 40) if lit else QColor(120, 30, 20))
+            p.drawEllipse(QPointF(0, -h), 3.5, 3.5)
+        p.restore()
+
+    def draw_item(self, p, gm, it):
+        s, H = gm.world.scale, self.height()
+        x, y = it.x * s, H - it.y * s
+        if it.kind == "mine":
+            if gm.hidden_mine(it):
+                return
+            p.setBrush(QColor(52, 50, 46))
+            p.drawChord(QRectF(x - 7, y - 5, 14, 10), 0, 180 * 16)
+            p.setBrush(QColor(255, 60, 40) if int(self.time * 3) % 2 else QColor(110, 30, 20))
+            p.drawEllipse(QPointF(x, y - 4), 1.8, 1.8)
+            return
+        bob = 2 * math.sin(self.time * 3 + it.x)
+        box = QRectF(x - 8, y - 20 + bob, 16, 16)
+        look = {"repair": (QColor(240, 240, 236), QColor(210, 40, 40), "+"),
+                "ammo": (QColor(110, 118, 70), QColor(255, 210, 90), "A"),
+                "plate": (QColor(150, 156, 164), QColor(40, 44, 50), "P"),
+                "chains": (QColor(90, 120, 160), QColor(230, 240, 255), "C"),
+                "scrap": (QColor(140, 110, 70), QColor(255, 194, 74), "$")}[it.kind]
+        p.setPen(QPen(QColor(0, 0, 0, 120), 1))
+        p.setBrush(look[0])
+        p.drawRoundedRect(box, 3, 3)
+        p.setPen(look[1])
+        p.setFont(self.badge_font)
+        p.drawText(box, Qt.AlignCenter, look[2])
+        p.setPen(Qt.NoPen)
+
+    def draw_offscreen(self, p, gm, cam):
+        """Arrows on the screen edge towards enemies in the fight you can't see."""
+        s, H, W = gm.world.scale, self.height(), self.width()
+        p.setFont(self.badge_font)
+        for o in gm.engaged:
+            x = o.x * s - cam
+            if not o.alive or 0 <= x <= W:
+                continue
+            right = x > W
+            ex = W - 14 if right else 14
+            ey = min(H - 30, max(30, H - (o.y + gm.world.th) * s))
+            d = 1 if right else -1
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 194, 74, 230) if o is gm.active else QColor(243, 231, 211, 200))
+            p.drawPolygon(QPolygonF([QPointF(ex + 8 * d, ey), QPointF(ex - 4 * d, ey - 8), QPointF(ex - 4 * d, ey + 8)]))
+            p.setPen(QColor(243, 231, 211))
+            p.drawText(QRectF(ex - 60 if right else ex + 2, ey + 8, 58, 14),
+                       (Qt.AlignRight if right else Qt.AlignLeft) | Qt.AlignVCenter, o.name)

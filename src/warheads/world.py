@@ -15,8 +15,9 @@ from .weapons import WEAPONS, Weapon
 
 
 DT = 1 / 60
-AIR, DIRT, GRASS, DEEP, SCORCH, SNOW, PACKED, SLUSH = range(8)
+AIR, DIRT, GRASS, DEEP, SCORCH, SNOW, PACKED, SLUSH, WOOD, STONE = range(10)
 SNOWY = (SNOW, PACKED, SLUSH)   # fresh, pressed by tracks, dirtied by flying earth
+# story props stamped into the terrain: tracks crush wood up to the hull top, stone only blasts remove
 # --- tuning in screen pixels (same feel at every pixel level) --------------
 S_GRAVITY = 240.0
 S_V_PER_POWER = 8.4      # power 100 -> 840 px/s: crosses a 3000 px screen, apex ~1470 px
@@ -45,7 +46,14 @@ class Tank:
     armed: tuple | None = None   # (angle, power) of a nuke prepared last turn
     shield: bool = False         # interceptors up until the own next turn
     vx: float = 0.0          # driving speed, game px/s
+    speed: float = 1.0       # top speed factor (story: engine upgrade)
+    grip: float = 0.5        # share of top speed left in snow (story: plow blade, snow chains)
+    kind: str = "tank"       # tank | bunker | fortress (story enemies that never move)
+    max_hp: float = 100.0
     bogged: bool = False     # the tracks pressed snow on the last pixel
+    stall: float = 0.0       # seconds the drive has pushed into a wall without moving
+    heave: bool = False      # story: stalled tracks climb a wall up to the hull height
+    lift: bool = False       # story: a barrel dug into a rise is raised, not a stop
     vy: float = 0.0
     fall_from: float | None = None
     shots: int = 0
@@ -78,9 +86,9 @@ def display_angle(a):
     return round(a if a <= 90 else 180 - a)
 
 
-def generate_heights(w, h, terrain, rng):
-    """Surface height per column in game px."""
-    x = np.arange(w) / w
+def generate_heights(w, h, terrain, rng, span=1):
+    """Surface height per column in game px. span: the field is that many screens wide."""
+    x = np.arange(w) / w * span
     if terrain == "flat":
         base, amps, top = 0.06, (0.012, 0.006, 0.002), 0.12
     elif terrain == "mountains":
@@ -96,8 +104,8 @@ def generate_heights(w, h, terrain, rng):
     if terrain == "insane":   # plateaus with sheer walls
         step = max(4, int(h * 0.035))
         hs = 0.7 * np.round(hs / step) * step + 0.3 * hs     # sheer walls, but not flat tops
-        for _ in range(rng.randint(3, 6)):
-            c, half = rng.uniform(0.15, 0.85) * w, rng.uniform(0.01, 0.04) * w
+        for _ in range(rng.randint(3, 6) * span):
+            c, half = rng.uniform(0.15, 0.85) * w, rng.uniform(0.01, 0.04) * w / span
             spike = np.clip(1 - np.abs(np.arange(w) - c) / half, 0, 1)
             hs += np.sign(spike) * (0.8 + 0.2 * spike) * rng.uniform(0.08, 0.2) * h
     return np.clip(hs, 0.02 * h, top * h)
@@ -121,6 +129,7 @@ class World:
         self.version = 0
         self.dirty = None    # (x0, x1) columns changed since the last render, or None
         self.quake_phase = None
+        self.boxes = []      # (x0, y0, x1, y1) of props that stop shells (story mode)
 
     def touch(self, x0=0, x1=None):
         x1 = self.w if x1 is None else x1
@@ -153,18 +162,25 @@ class World:
         col = np.nonzero(self.mat[:, int(min(self.w - 1, max(0, x)))])[0]
         return int(col[-1]) + 1 if len(col) else 0
 
-    def support(self, x, lim):
-        """Resting height under a tank at x, looking only at rows below `lim`."""
+    def support(self, x, lim, half=None):
+        """Resting height under a tank (or something `half` wide) at x, looking only at rows below `lim`."""
         lim = int(min(self.h, max(0, lim)))
-        i = int(x)
-        x0, x1 = max(0, i - self.half), min(self.w, i + self.half + 1)
+        i, half = int(x), self.half if half is None else half
+        x0, x1 = max(0, i - half), min(self.w, i + half + 1)
         rows = np.nonzero(self.mat[:lim, x0:x1].any(axis=1))[0]
         return int(rows[-1]) + 1 if len(rows) else 0
 
-    def body_free(self, x, y):
+    def body_free(self, x, y, half=None, th=None):
+        i, yi = int(x), int(round(y))
+        half, th = self.half if half is None else half, self.th if th is None else th
+        x0, x1 = max(0, i - half), min(self.w, i + half + 1)
+        return not self.mat[max(0, yi):max(0, yi + th), x0:x1].any()
+
+    def stone_in_body(self, x, y):
+        """Stone (rock, wall) in the hull box at (x, y): tracks climb dirt, stone only blasts away."""
         i, yi = int(x), int(round(y))
         x0, x1 = max(0, i - self.half), min(self.w, i + self.half + 1)
-        return not self.mat[max(0, yi):max(0, yi + self.th), x0:x1].any()
+        return bool((self.mat[max(0, yi):max(0, yi + self.th), x0:x1] == STONE).any())
 
     # --- ballistics -----------------------------------------------------
     def step(self, p, wind, dt=DT):
@@ -187,7 +203,7 @@ class World:
             if t.alive and (t is not p.owner or p.age > 0.25) \
                     and abs(p.x - t.x) <= self.half + 0.5 and t.y <= p.y <= t.y + self.th:
                 return t
-        if self.solid(p.x, p.y):
+        if self.solid(p.x, p.y) or any(x0 <= p.x <= x1 and y0 <= p.y <= y1 for x0, y0, x1, y1 in self.boxes):
             return "ground"
         return None
 

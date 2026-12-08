@@ -24,12 +24,13 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon  # noqa: E402
 
 from .controls import (DEFAULT_KEYS, KEY_ACTIONS, KEY_LIMIT, MAX_PLAYERS, MODIFIER_KEYS,  # noqa: E402
                        RESERVED_KEYS, Controls, bind_key)
-from .game import S_FUEL, WIND_STEP, Game  # noqa: E402
+from .game import WIND_STEP, Game  # noqa: E402
 from .panel import PanelTracker  # noqa: E402
 from .paths import CONFIG, ROOT  # noqa: E402
 from .render import Painting  # noqa: E402
 from .settings import CHOICES, COLORS, DEFAULTS, KINDS, NAME_LEN, clean_settings  # noqa: E402
 from .sound import BOOM_SFX, FIRE_SFX, FLY, Sound  # noqa: E402
+from .story import Story  # noqa: E402
 from .weapons import NUKE, WEAPONS  # noqa: E402
 from .world import AIR, DT, S_WIND, display_angle  # noqa: E402
 
@@ -49,7 +50,9 @@ PALETTE = np.array([0x00000000, 0x00000000,          # air
                     0xFF2A2420, 0xFF1E1A17,          # scorched
                     0xFFF4F7FB, 0xFFE6EDF5,          # snow
                     0xFFC8D2DD, 0xFFBAC5D1,          # snow packed by tracks
-                    0xFFA8927E, 0xFF9B8470],         # snow with earth on it
+                    0xFFA8927E, 0xFF9B8470,          # snow with earth on it
+                    0xFF9C6B3A, 0xFF8A5C30,          # wood (crates, fences, felled trees)
+                    0xFF8E8E8A, 0xFF7E7E7A],         # stone (rocks, walls, toppled masts)
                    np.uint32)
 WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake", "Laser", "Quake L", "Nuke", "Intercept")
 KIND_LABELS = {"human": "Human", "rookie": "Rookie", "normal": "Normal", "hard": "Hard", "veteran": "Veteran",
@@ -62,8 +65,10 @@ LABELS = {
           "ghost": {True: "On", False: "Off"},
           "effects": {"full": "Full", "reduced": "Reduced"},
           "teams": {"off": "Off", "sides": "Sides", "random": "Mixed"},
-          "snow": {"off": "Off", "light": "Light", "medium": "Medium", "heavy": "Heavy"}}
-MENU = (("players", "Players"), ("teams", "Teams"), ("terrain", "Terrain"), ("pixel", "Pixels"),
+          "snow": {"off": "Off", "light": "Light", "medium": "Medium", "heavy": "Heavy"},
+          "mode": {"battle": "Battle", "story": "Story"},
+          "story_level": {"easy": "Easy", "medium": "Medium", "hard": "Hard"}}
+MENU = (("mode", "Mode"), ("story_level", "Story level"), ("players", "Players"), ("teams", "Teams"), ("terrain", "Terrain"), ("pixel", "Pixels"),
         ("unlock", "Unlocks"), ("edges", "Side walls"), ("ghost", "Ghost trail"), ("effects", "Effects"),
         ("snow", "Snow"), ("volume", "Volume"),
         ("controls", "Controls"), ("new", "New match"), ("quit", "Quit game"))
@@ -122,7 +127,10 @@ class TerrainView(QQuickPaintedItem):
         self.buf = None
         self.img = None
 
-    def sync(self, world):
+    def sync(self, world, cam=0):
+        if cam != getattr(self, "cam", 0):
+            self.cam = cam
+            self.update()
         if world is not self.world:
             self.world, self.version = world, -1
             self.buf = np.zeros((world.h, world.w), np.uint32)
@@ -142,9 +150,11 @@ class TerrainView(QQuickPaintedItem):
         wd = self.world
         if wd is None:
             return
-        s = wd.scale
+        s, cam = wd.scale, getattr(self, "cam", 0)
+        vw = min(wd.w - cam, int(self.width() / s) + 1)     # only the part on screen
         painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
-        painter.drawImage(QRectF(0, self.height() - wd.h * s, wd.w * s, wd.h * s), self.img)
+        painter.drawImage(QRectF(0, self.height() - wd.h * s, vw * s, wd.h * s), self.img,
+                          QRectF(cam, 0, vw, wd.h))
 
 
 @QmlElement
@@ -443,6 +453,8 @@ class GameView(QQuickPaintedItem, Painting):
             return
         self._settings.update(new)
         self._rebuild_keys()
+        if key == "mode" and self.game is not None:
+            self.game = None          # the next frame starts the other mode
         if self.game is not None:
             self.game.opts.update(new)
             self.game.world.edges = new["edges"]
@@ -456,6 +468,18 @@ class GameView(QQuickPaintedItem, Painting):
             self.game.new_match()
         if self._menu_open:
             self.toggleMenu()
+
+    @Slot()
+    def cardConfirm(self):
+        if getattr(self.game, "card", None) is not None:
+            self.game.card_confirm()
+        self.forceActiveFocus()
+
+    @Slot(int)
+    def buyUpgrade(self, i):
+        if getattr(self.game, "card", None) is not None:
+            self.game.buy(i)
+        self.forceActiveFocus()
 
     @Slot(int)
     def selectWeapon(self, i):
@@ -562,6 +586,12 @@ class GameView(QQuickPaintedItem, Painting):
         gm = self.game
         if gm is None:
             return
+        if getattr(gm, "card", None) is not None:      # story: a chapter card waits for Enter
+            if not rep and (k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) or action == "fire"):
+                gm.card_confirm()
+            elif not rep and Qt.Key_1 <= k <= Qt.Key_4:
+                gm.buy(k - Qt.Key_1)
+            return
         if Qt.Key_1 <= k < Qt.Key_1 + len(WEAPONS):
             gm.select_weapon(k - Qt.Key_1)
         elif action == "fire" and not rep:
@@ -649,8 +679,11 @@ class GameView(QQuickPaintedItem, Painting):
         if self.game is None:
             if self.width() < 200 or self.height() < 200:
                 return
-            self.game = Game(int(self.width()), int(self.height()), demo=OPTIONS["demo"],
-                               settings=self._settings)
+            if self._settings["mode"] == "story" and not OPTIONS["demo"]:
+                self.game = Story(int(self.width()), int(self.height()), settings=self._settings)
+            else:
+                self.game = Game(int(self.width()), int(self.height()), demo=OPTIONS["demo"],
+                                 settings=self._settings)
         gm = self.game
         self.time += elapsed
         self.ff = self.ff and gm.cpu_only
@@ -665,7 +698,7 @@ class GameView(QQuickPaintedItem, Painting):
         else:
             self.acc = 0.0
         if self.terrain is not None:
-            self.terrain.sync(gm.world)
+            self.terrain.sync(gm.world, int(round(getattr(gm, "cam", 0.0))))
         self.frame += 1
         if self.frame % 6 == 0:
             self._update_mask(gm)
@@ -698,6 +731,13 @@ class GameView(QQuickPaintedItem, Painting):
             elif name == "round":
                 won = gm.human_won()
                 self.sound.play("win" if won else "lose", 0.7)
+            elif name == "chapter":
+                self.sound.play("win" if val else "lose", 0.7)
+            elif name in ("pickup", "buy"):
+                self.sound.play("shield", 0.5)
+            elif name == "save":          # story progress, kept in the config
+                self._settings["story"] = dict(val)
+                save_settings(self._settings)
         gm.events.clear()
         flying = FLY[max(WEAPONS.index(p.weapon) for p in gm.projectiles)] if gm.projectiles else None
         for n in set(FLY):
@@ -709,7 +749,7 @@ class GameView(QQuickPaintedItem, Painting):
         win = self.window()
         if win is None:
             return
-        if self._menu_open or self._ask_quit:
+        if self._menu_open or self._ask_quit or getattr(gm, "card", None) is not None:
             key = "menu"
             region = QRegion(0, 0, win.width(), win.height())
         else:
@@ -723,11 +763,13 @@ class GameView(QQuickPaintedItem, Painting):
             base = origin.y() + self.height()
             step = max(8, 48 // s)
             rects = []
-            for c in range(0, wd.w, step):
+            cam = int(round(getattr(gm, "cam", 0.0)))
+            ox = origin.x() - cam * s
+            for c in range(max(0, cam - cam % step), min(wd.w, cam + int(self.width() / s) + step), step):
                 top = int(self.tops[c:c + step].max())
-                rects.append((int(origin.x() + c * s), int(base - top * s - 24), step * s + 1))
+                rects.append((int(ox + c * s), int(base - top * s - 24), step * s + 1))
             for t in gm.tanks:
-                rects.append((int(origin.x() + (t.x - wd.half) * s - 8),
+                rects.append((int(ox + (t.x - wd.half) * s - 8),
                               int(base - (t.y + wd.pivot + wd.barrel) * s - 34), wd.half * 2 * s + 16))
             key = tuple(rects) + (win.width(), win.height())
             if key == self.mask_key:
@@ -742,6 +784,7 @@ class GameView(QQuickPaintedItem, Painting):
     def _update_hud(self, gm):
         wd = gm.world
         act = gm.active
+        story = isinstance(gm, Story)
         if not act.cpu:
             self._hud_slot = act.slot
         me = next((t for t in gm.tanks if t.slot == self._hud_slot and not t.cpu), None) \
@@ -750,7 +793,9 @@ class GameView(QQuickPaintedItem, Painting):
         for i, w in enumerate(WEAPONS):
             ammo = me.ammo[i]
             locked = not gm.unlocked(me, i)
-            if gm.opts["unlock"] == "wins":
+            if story:
+                need = f"Chapter {w.unlock}"
+            elif gm.opts["unlock"] == "wins":
                 need = f"{w.unlock // 2} win" + ("s" if w.unlock // 2 > 1 else "")
             else:
                 need = f"Round {w.unlock}"
@@ -765,30 +810,39 @@ class GameView(QQuickPaintedItem, Painting):
             if e.kind == "nuke" and e.t < 0.45 and full:
                 flash = max(flash, 1 - e.t / 0.45)
         t = self.time
-        pending = [k for k in NEXT_ROUND if self._settings[k] != gm.round_opts[k]]
+        pending = [k for k in NEXT_ROUND if self._settings[k] != gm.round_opts[k] and not (story and k == "terrain")]
         if not gm.demo and gm.pending_setup(self._settings["players"], self._settings["teams"]):
             pending.append("teams")
         thinking = bool(act.cpu and gm.state == "aim" and (gm.timer > 0 or gm.planner) and not gm.message)
-        tanks = [{"name": t.name, "hp": int(t.hp), "color": QColor.fromRgba(t.color), "alive": t.alive,
-                  "level": (f"{t.team} · " if t.team else "") + (KIND_LABELS[t.level] if t.cpu else f"P{t.slot}"),
+        shown = gm.engaged if story else gm.tanks     # story: only the enemies in the fight
+        tanks = [{"name": t.name, "hp": int(t.hp), "max": t.max_hp, "color": QColor.fromRgba(t.color),
+                  "alive": t.alive,
+                  "level": t.role.title() if story else
+                  (f"{t.team} · " if t.team else "") + (KIND_LABELS[t.level] if t.cpu else f"P{t.slot}"),
                   "team": t.team,
-                  "score": gm.score[i], "active": t is act and gm.state != "over",
+                  "score": -1 if story else gm.score[i], "active": t is act and gm.state != "over",
                   "thinking": thinking and t is act,
                   "weapon": WEAPON_SHORT[t.weapon] if t is act and t.cpu and gm.state != "over" else ""}
-                 for i, t in enumerate(gm.tanks) if t is not me]
+                 for i, t in enumerate(shown) if t is not me]
         if gm.teamed:     # own team first, then the other one
             tanks.sort(key=lambda d: (d["team"] != me.team, d["team"]))
+        score = gm.score[gm.tanks.index(me)]
+        tag = f"{gm.scrap} scrap" if story else \
+            (f"Team {me.team} · " if me.team else "") + f"{score} win" + ("" if score == 1 else "s")
         hud = {
             "me": {"name": me.name, "hp": int(me.hp), "color": QColor.fromRgba(me.color),
-                   "score": gm.score[gm.tanks.index(me)], "team": me.team},
+                   "score": score, "team": me.team, "tag": tag},
             "meTurn": me is act and gm.state != "over",
             "tanks": tanks,
             "angle": display_angle(me.angle), "power": int(round(me.power)),
-            "fuel": max(0.0, me.fuel / (S_FUEL / wd.scale)),
+            "fuel": min(1.0, max(0.0, me.fuel / gm.fuel_full(me))),
             "weapon": me.weapon, "weapons": weapons,
             "wind": gm.wind / S_WIND, "windText": f"{abs(gm.wind) / S_WIND * 10:.1f}",
             "windNext": wind_range(max(-S_WIND, gm.wind - WIND_STEP), min(S_WIND, gm.wind + WIND_STEP)),
-            "round": gm.round_no,
+            "round": gm.chapter + 1 if story else gm.round_no,
+            "roundLabel": "Chapter" if story else "Round",
+            "objective": gm.objective if story and gm.state != "card" else "",
+            "card": gm.card if story and gm.card else {},
             "message": gm.message or gm.banner,
             "ffHint": self._ff_hint(gm),
             "over": gm.state == "over",
