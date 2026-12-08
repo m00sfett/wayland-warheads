@@ -320,7 +320,7 @@ class MultiTest(unittest.TestCase):
         gm.world = wd = flat_world(600, 300, 60)
         for i, t in enumerate(gm.tanks):
             t.x, t.y, t.angle = 100 + 150 * i, 60, 0
-        gm.turn = 0
+        gm.turn = gm.cycle_first = 0
         gm.start_turn()
         return gm, wd
 
@@ -405,6 +405,114 @@ class MultiTest(unittest.TestCase):
         gm._end_turn()
         self.assertEqual(gm.state, "over")
         self.assertEqual(gm.winner, 2)
+
+    def settle(self, gm, frames=2000):
+        for _ in range(frames):
+            gm.update(g.DT)
+            if gm.state == "aim" and not gm.timers:
+                return
+
+    def test_wind_changes_only_between_cycles_and_by_two_at_most(self):
+        gm, wd = self.game(3)
+        for _ in range(60):
+            w0 = gm.wind
+            for k in range(3):
+                gm.state = "flying"
+                gm._end_turn()
+                if k < 2:
+                    self.assertEqual(gm.wind, w0)       # same wind until everyone had a turn
+            self.assertLessEqual(abs(gm.wind - w0), g.WIND_STEP + 1e-9)
+        gm.tanks[0].hp = 0                              # the cycle's first tank died: cycles still end
+        gm.turn = 2
+        changed = 0
+        for _ in range(20):
+            w0 = gm.wind = 0.0                          # away from the clamp at +-max
+            gm.state = "flying"
+            gm._end_turn()
+            gm.state = "flying"
+            gm._end_turn()
+            changed += gm.wind != w0
+        self.assertEqual(changed, 20)
+
+    def test_nuke_is_armed_then_launched_by_hand(self):
+        gm, wd = self.game(2)
+        a, b = gm.tanks
+        gm.round_no = 6
+        a.weapon, a.angle, a.power = g.NUKE, 30, 50
+        gm.fire()
+        self.assertEqual(a.armed, (30, 50))
+        self.assertFalse(gm.projectiles)
+        self.settle(gm)
+        self.assertIs(gm.active, b)
+        gm.fire()                                       # b shoots far off, a stays put
+        x0 = a.x
+        ctl = g.Controls()
+        ctl.press("p1_left")
+        while gm.projectiles:
+            gm.update(g.DT, ctl)
+        self.assertEqual(a.x, x0)                       # an armed launcher can't dodge
+        self.settle(gm)
+        self.assertIs(gm.active, a)
+        self.assertEqual((a.weapon, a.angle, a.power), (g.NUKE, 30, 50))
+        for _ in range(30):
+            gm.update(g.DT, ctl)
+        self.assertEqual(a.x, x0)                       # nor drive, aim or switch weapons
+        gm.select_weapon(g.SHELL)
+        self.assertEqual(a.weapon, g.NUKE)
+        self.assertEqual(gm.state, "aim")               # nothing launches by itself
+        gm.fire()
+        self.assertIsNone(a.armed)
+        self.assertEqual(gm.projectiles[0].weapon.kind, "nuke")
+
+    def test_hit_on_armed_nuke_sets_it_off(self):
+        gm, wd = self.game(3)
+        a, b, c = gm.tanks
+        a.armed = (90, 50)
+        b.x = a.x + 60                                  # a neighbour inside the blast
+        gm.turn = 2
+        gm.hurt(a, 5)
+        self.settle(gm)
+        self.assertFalse(a.alive)
+        self.assertLess(b.hp, 50)
+        self.assertLess(wd.surface(a.x), 60)            # crater where it stood
+
+    def test_interceptors_stop_one_foreign_shell(self):
+        gm, wd = self.game(2)
+        a, b = gm.tanks
+        gm.round_no = 6
+        b.weapon = g.SHIELD
+        gm.turn = 1
+        gm.start_turn()
+        gm.fire()
+        self.assertTrue(b.shield)
+        self.settle(gm)
+        self.assertIs(gm.active, a)
+        a.angle, a.power = g.best_shot(wd, a, b, gm.wind, gm.tanks)[:2]
+        gm.fire()
+        self.settle(gm)
+        self.assertEqual(b.hp, 100)
+        self.assertFalse(b.shield)
+        self.assertEqual(wd.surface(b.x), 60)
+        self.assertEqual(b.ammo[g.SHIELD], 0)
+
+    def test_interceptors_expire_with_own_next_turn(self):
+        gm, wd = self.game(2)
+        a, b = gm.tanks
+        a.shield = True
+        gm.state = "flying"
+        gm._end_turn()
+        self.assertTrue(a.shield)
+        gm.state = "flying"
+        gm._end_turn()
+        self.assertFalse(a.shield)
+
+    def test_cpu_raises_shield_against_armed_nuke(self):
+        gm, wd = self.game(2, ["human", "ace"])
+        a, b = gm.tanks
+        gm.round_no = 6
+        a.armed = (45, 60)
+        gm.rng = random.Random(3)
+        self.assertEqual(gm.plan_cpu_shot(b)[2], g.SHIELD)
 
 
 if __name__ == "__main__":

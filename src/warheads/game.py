@@ -44,8 +44,8 @@ DEFAULT_KEYS = {"aim_left": [K_LEFT], "aim_right": [K_RIGHT], "power_up": [K_UP]
                 "menu": [ord("O")], "mute": [ord("M")], "new_round": [ord("N")], "quit": [ord("Q")]}
 MAX_KEYS = 4
 KEY_LIMIT = 0x01FFFFFF       # Qt.Key_unknown and above are not real keys
-# Esc always opens the menu and 1-8 pick weapons; modifiers (Shift = fine/fast aim) can't be bound
-RESERVED_KEYS = {K_ESC} | {ord(str(i)) for i in range(1, 9)}
+# Esc always opens the menu and 1-9 pick weapons; modifiers (Shift = fine/fast aim) can't be bound
+RESERVED_KEYS = {K_ESC} | {ord(str(i)) for i in range(1, 10)}
 MODIFIER_KEYS = {0x01000020, 0x01000021, 0x01000022, 0x01000023, 0x01000024, 0x01001103}
 
 
@@ -156,7 +156,7 @@ class Weapon:
     spread: float = 0.0      # degrees between sub-shells
     ammo: int = -1           # per round, -1 = unlimited
     unlock: int = 1          # round from which it is available
-    kind: str = "shell"      # shell | mini | quake | laser | nuke
+    kind: str = "shell"      # shell | mini | quake | laser | nuke | shield
     quake: tuple = ()        # (width or 0 = whole field, depth, drop), screen px
     shake: float = 2.0       # screen px
 
@@ -170,8 +170,13 @@ WEAPONS = (
     Weapon("Quake L", 14, 8, ammo=1, unlock=6, kind="quake", quake=(0, 260, 95), shake=12),
     Weapon("Laser", 0, 60, ammo=1, unlock=4, kind="laser", shake=1),
     Weapon("Nuke", 190, 115, ammo=1, unlock=6, kind="nuke", shake=16),
+    Weapon("Interceptors", 0, 0, ammo=1, unlock=6, kind="shield", shake=0),
 )
-MINI, SHELL, TRIPLE, BERTHA, QUAKE, QUAKE_L, LASER, NUKE = range(len(WEAPONS))
+MINI, SHELL, TRIPLE, BERTHA, QUAKE, QUAKE_L, LASER, NUKE, SHIELD = range(len(WEAPONS))
+WIND_STEP = 0.2 * S_WIND     # max wind change between turn cycles (2 on the HUD's 0-10 scale)
+INTERCEPT_R = 240.0          # screen px: a foreign shell this close to a shielded tank is shot down
+# CPU: chance to raise interceptors while a foe has a nuke armed
+SHIELD_CHANCE = {"rookie": 0.2, "normal": 0.5, "hard": 0.7, "veteran": 0.85, "ace": 0.95}
 NUKE_LEN = 4.5
 LASER_GRAZE = 6.0        # screen px beside the hull that still count as a graze
 LASER_GRAZE_DMG = 30
@@ -195,6 +200,8 @@ class Tank:
     fuel: float = 0.0
     dodged: float = 0.0      # fuel spent dodging since the last own turn
     weapon: int = 1
+    armed: tuple | None = None   # (angle, power) of a nuke prepared last turn
+    shield: bool = False         # interceptors up until the own next turn
     vy: float = 0.0
     fall_from: float | None = None
     shots: int = 0
@@ -601,7 +608,7 @@ class Game:
         self.collapse = None
         self.quakes = []
         self.dodges = {}
-        self.turn = r.randrange(n)
+        self.turn = self.cycle_first = r.randrange(n)
         self.message = ""
         self.banner, self.banner_t = "", 0.0
         self.winner = None
@@ -636,7 +643,11 @@ class Game:
         t = self.active
         t.fuel = max(0.0, S_FUEL / self.world.scale - t.dodged)   # dodging ate into this turn
         t.dodged = 0.0
-        if not self.usable(t, t.weapon):
+        t.shield = False
+        if t.armed:
+            t.weapon = NUKE
+            t.angle, t.power = t.armed
+        elif not self.usable(t, t.weapon):
             t.weapon = 1
         self.state = "aim"
         self.cpu_plan = None
@@ -650,6 +661,8 @@ class Game:
     def pick_target(self, me):
         foes = [t for t in self.tanks if t is not me and t.alive]
         smart = me.level in ("veteran", "ace")
+        if smart and any(t.armed for t in foes):
+            return next(t for t in foes if t.armed)     # set off the nuke before it flies
         foes.sort(key=lambda e: abs(e.x - me.x) * self.world.scale / self.sw + (e.hp / 100 if smart else 0))
         if len(foes) > 1 and self.rng.random() < 0.25:
             return foes[1]
@@ -666,6 +679,11 @@ class Game:
     def plan_cpu_shot(self, me, enemy=None):
         r, level = self.rng, me.level
         enemy = enemy or self.pick_target(me)
+        if me.armed:
+            return *me.armed, NUKE, enemy
+        if self.usable(me, SHIELD) and any(t.armed and t.alive for t in self.tanks if t is not me) \
+                and r.random() < SHIELD_CHANCE.get(level, 0.5):
+            return me.angle, me.power, SHIELD, enemy
         smart = level in ("veteran", "ace")
         ranged = me.ranged.get(enemy.slot, 0)
         lead = me.hp - enemy.hp
@@ -702,7 +720,7 @@ class Game:
     # --- player actions ---------------------------------------------
     def select_weapon(self, i):
         t = self.active
-        if self.state == "aim" and not t.cpu and self.usable(t, i):
+        if self.state == "aim" and not t.cpu and not t.armed and self.usable(t, i):
             t.weapon = i
 
     def cycle_weapon(self, step=1):
@@ -717,11 +735,25 @@ class Game:
         t = self.active
         if self.state != "aim" or not t.alive:
             return
-        if not self.usable(t, t.weapon):
+        launch = t.armed is not None
+        if launch:
+            t.weapon = NUKE
+            t.angle, t.power = t.armed
+            t.armed = None
+        elif not self.usable(t, t.weapon):
             t.weapon = SHELL
         w = WEAPONS[t.weapon]
-        if t.ammo[t.weapon] > 0:
+        if t.ammo[t.weapon] > 0 and not launch:
             t.ammo[t.weapon] -= 1
+        if w.kind in ("nuke", "shield") and not launch:   # no shot: arm the nuke or raise the shield
+            if w.kind == "nuke":
+                t.armed = (t.angle, t.power)
+            else:
+                t.shield = True
+            self.events.append(("arm" if w.kind == "nuke" else "shield", 1.0))
+            self.state = "flying"
+            self.timers.append([0.8, lambda: None])    # a beat before the next turn
+            return
         t.shots += 1
         if t.cpu and self.cpu_plan is not None:
             slot = self.cpu_plan[3].slot
@@ -764,7 +796,7 @@ class Game:
         """CPU tanks see the shot coming and may drive out of the way, depending on their level."""
         wd = self.world
         for o in self.tanks:
-            if not o.cpu or o is self.active or not o.alive or o.fuel <= 0:
+            if not o.cpu or o is self.active or not o.alive or o.fuel <= 0 or o.armed:
                 continue
             chance, react = DODGE.get(o.level, DODGE["normal"])
             danger = None
@@ -827,7 +859,7 @@ class Game:
         if self.state == "aim":
             if t.cpu:
                 self._cpu_aim(t, dt)
-            elif ctl is not None:
+            elif ctl is not None and not t.armed:     # an armed nuke only launches
                 k = 3 if ctl.fast else 1
                 t.angle = min(180, max(0, t.angle + (ctl.left - ctl.right) * TURN_ANGLE_SPEED * k * dt))
                 t.power = min(100, max(5, t.power + (ctl.up - ctl.down) * TURN_POWER_SPEED * k * dt))
@@ -835,7 +867,7 @@ class Game:
                                           else getattr(ctl, "drive", 0), dt)
         if self.state == "flying" and self.projectiles:     # dodge window: the shot is in the air
             for o in self.tanks:
-                if o is t or not o.alive:
+                if o is t or not o.alive or o.armed:     # an armed launcher is bolted down
                     continue
                 d = self._cpu_dodge(o, dt) if o.cpu else (ctl.drive_of(o.slot) if hasattr(ctl, "drive_of") else 0)
                 if self.drive(d, dt, tank=o, dodge=True):
@@ -875,6 +907,11 @@ class Game:
             if p.weapon.kind == "nuke" or p.weapon.radius >= 28:
                 if self.rng.random() < 0.6:
                     self._particle(p.x, p.y, 0, 3, 1.4, 0xFFB0B0B0, "smoke", self.rng.uniform(3, 6))
+            guard = next((o for o in self.tanks if o.shield and o.alive and o is not p.owner
+                          and math.hypot(o.x - p.x, o.y + wd.th / 2 - p.y) < INTERCEPT_R / wd.scale), None)
+            if guard is not None:
+                self._intercept(guard, p)
+                continue
             hit = wd.collide(p, self.tanks)
             if hit is not None:
                 self.projectiles.remove(p)
@@ -882,6 +919,18 @@ class Game:
                     p.owner.ghosts.append(p.trail)
                 if hit != "out":
                     self.explode(p.x, p.y, p.weapon, hit if isinstance(hit, Tank) else None)
+
+    def _intercept(self, o, p):
+        """The shielded tank's interceptors shoot `p` down: one shell, then the shield is spent."""
+        wd = self.world
+        o.shield = False
+        self.projectiles.remove(p)
+        if p.owner is not None:
+            p.owner.ghosts.append(p.trail)
+        self.effects.append(Effect("intercept", o.x, o.y + wd.th, 0, 0.5, shake=2, x2=p.x, y2=p.y))
+        self.effects.append(Effect("blast", p.x, p.y, 10 / wd.scale, 0.4, shake=2, style="mini"))
+        self._debris(p.x, p.y, 16, [0xFFFFFFFF, 0xFFC0C0C0, 0xFFFFC040])
+        self.events.append(("intercept", 1.0))
 
     def _particles(self, dt):
         wd = self.world
@@ -988,6 +1037,10 @@ class Game:
             return
         wd = self.world
         t.hp = max(0, t.hp - dmg)
+        if t.armed:      # a hit sets off the armed nuke where it stands
+            t.armed = None
+            x, y = t.x, t.y + wd.th / 2
+            self.timers.append([0.15, lambda: self.explode(x, y, WEAPONS[NUKE], t)])
         self._particle(t.x, t.y + wd.th + wd.barrel * 0.6, 0, 12, 1.4, 0xFFFFFFFF, "text", text=f"-{dmg}")
         for _ in range(10):
             a = self.rng.uniform(0.2, math.pi - 0.2)
@@ -1128,8 +1181,10 @@ class Game:
         alive = [t.alive for t in self.tanks]
         if sum(alive) >= 2:
             n = len(self.tanks)
-            self.turn = next(i % n for i in range(self.turn + 1, self.turn + n + 1) if alive[i % n])
-            self.wind = min(S_WIND, max(-S_WIND, self.wind + self.rng.uniform(-0.12, 0.12) * S_WIND))
+            nxt = next(i for i in range(self.turn + 1, self.turn + n + 1) if alive[i % n])
+            if any(i % n == self.cycle_first for i in range(self.turn + 1, nxt + 1)):
+                self.wind = self.next_wind()     # everyone had a turn: the wind may change now
+            self.turn = nxt % n
             self.start_turn()
             return
         self.state = "over"
@@ -1142,6 +1197,9 @@ class Game:
             w = self.tanks[self.winner]
             self.message = "YOU WIN!" if w.name == "YOU" else f"{w.name} WINS!"
         self.events.append(("round", self.winner))
+
+    def next_wind(self):
+        return min(S_WIND, max(-S_WIND, self.wind + self.rng.uniform(-1, 1) * WIND_STEP))
 
     def score_round_and_restart(self):
         if self.state == "over" and self.winner is not None:
