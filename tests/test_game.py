@@ -239,6 +239,42 @@ class WeaponTest(unittest.TestCase):
         self.assertLess(t.hp, hp)
         self.assertLess(gm.tanks[1 - gm.tanks.index(t)].hp, 100)  # it hits you too
 
+    def test_weapon_keys_and_unlocks(self):
+        names = [w.name for w in g.WEAPONS]
+        self.assertEqual(names[5], "Laser")         # key 6
+        self.assertEqual(names[6], "Quake L")       # key 7
+        self.assertEqual(g.WEAPONS[g.QUAKE_L].unlock, 5)
+        self.assertEqual(g.WEAPONS[g.LASER].unlock, 4)
+        self.assertEqual(g.WEAPONS[g.NUKE].unlock, g.WEAPONS[g.SHIELD].unlock)   # both in round 6
+
+    def test_quake_on_a_tank_is_a_dud(self):
+        gm = self.setup()
+        t = gm.other
+        hp = t.hp
+        gm.explode(t.x, t.y, g.WEAPONS[g.QUAKE], direct=t)
+        self.assertEqual(t.hp, hp)
+        self.assertEqual(gm.quakes, [])
+        gm.explode(t.x, t.y, g.WEAPONS[g.QUAKE_L], direct=t)
+        self.assertEqual(t.hp, hp - g.WEAPONS[g.QUAKE_L].damage)
+        self.assertEqual(gm.quakes, [])
+
+    def test_quake_on_the_ground_still_quakes(self):
+        gm = self.setup()
+        t = gm.other
+        gm.explode(t.x + 40, t.y, g.WEAPONS[g.QUAKE])
+        self.assertEqual(len(gm.quakes), 1)
+
+    def test_cpu_quake_lands_beside_the_target(self):
+        gm = self.setup()
+        me, foe = gm.active, gm.other
+        for i in (g.QUAKE, g.QUAKE_L):
+            a, p, _ = g.best_shot(gm.world, me, foe, gm.wind, gm.tanks, g.WEAPONS[i])
+            imp = gm.world.fly(gm.world.launch(me, a, p, g.WEAPONS[i]), gm.wind, gm.tanks)
+            self.assertIsNotNone(imp)
+            on_hull = any(abs(imp[0] - t.x) <= gm.world.half and t.y <= imp[1] <= t.y + gm.world.th
+                          for t in gm.tanks)
+            self.assertFalse(on_hull, g.WEAPONS[i].name)
+
     def test_nothing_floats_after_an_explosion(self):
         gm = self.setup()
         wd = gm.world
@@ -567,6 +603,238 @@ class MultiTest(unittest.TestCase):
         a.armed = (45, 60)
         gm.rng = random.Random(3)
         self.assertEqual(gm.plan_cpu_shot(b)[2], g.SHIELD)
+
+
+
+def team_game(kinds=("normal", "normal", "normal", "normal"), teams=("A", "A", "B", "B"), mode="sides",
+              seed=5, **opts):
+    players = [{"name": f"P{i + 1}", "kind": k, "team": t} for i, (k, t) in enumerate(zip(kinds, teams))]
+    return g.Game(1600, 700, random.Random(seed), settings={"players": players, "teams": mode, "snow": "off", **opts})
+
+
+class TeamTest(unittest.TestCase):
+    def test_teams_need_three_tanks_and_both_sides(self):
+        ps = [{"name": "a", "kind": "human", "team": "A"}, {"name": "b", "kind": "normal", "team": "B"},
+              {"name": "c", "kind": "off", "team": "B"}, {"name": "d", "kind": "off", "team": "B"}]
+        self.assertEqual([e[3] for e in g.make_lineup(ps, "sides")], ["", ""])
+        ps[2]["kind"] = "hard"
+        self.assertEqual([e[3] for e in g.make_lineup(ps, "sides")], ["A", "B", "B"])
+        self.assertEqual([e[3] for e in g.make_lineup(ps, "off")], ["", "", ""])
+        ps[1]["team"] = ps[2]["team"] = "A"
+        self.assertEqual([e[3] for e in g.make_lineup(ps, "random")], ["", "", ""])
+
+    def test_sides_put_team_a_left(self):
+        for seed in range(5):
+            gm = team_game(teams=("A", "B", "A", "A"), seed=seed)
+            a = [t.x for t in gm.tanks if t.team == "A"]
+            b = [t.x for t in gm.tanks if t.team == "B"]
+            self.assertLess(max(a), min(b))
+
+    def test_teams_alternate_and_members_rotate(self):
+        gm = team_game(teams=("A", "A", "A", "B"))
+        seen = []
+        for _ in range(8):
+            seen.append(gm.active.slot)
+            gm.state = "flying"
+            gm._end_turn()
+        teams = [gm.tanks[[t.slot for t in gm.tanks].index(s)].team for s in seen]
+        self.assertTrue(all(x != y for x, y in zip(teams, teams[1:])), teams)
+        a_turns = [s for s, t in zip(seen, teams) if t == "A"]
+        self.assertEqual(len(set(a_turns[:3])), 3)     # every A tank before anyone twice
+
+    def test_last_team_standing_scores_for_all_members(self):
+        gm = team_game(kinds=("human", "normal", "normal", "normal"))
+        for t in gm.tanks:
+            if t.team == "B":
+                t.hp = 0
+        gm.state = "flying"
+        gm._end_turn()
+        self.assertEqual(gm.state, "over")
+        self.assertEqual(gm.message, "TEAM A WINS!")
+        self.assertTrue(gm.human_won())
+        gm.score_round_and_restart()
+        self.assertEqual([s for s in gm.score], [1, 1, 0, 0])
+
+    def test_round_goes_on_while_both_teams_live(self):
+        gm = team_game()
+        gm.tanks[0].hp = gm.tanks[2].hp = 0
+        gm.state = "flying"
+        gm._end_turn()
+        self.assertEqual(gm.state, "aim")
+
+    def test_cpu_aims_only_at_foes_and_spares_friends(self):
+        gm = team_game()
+        for t in gm.tanks:
+            for _ in range(5):
+                self.assertNotEqual(gm.pick_target(t).team, t.team)
+        me, mate = gm.tanks[0], gm.tanks[1]
+        foe = gm.foes(me)[0]
+        a, p, _ = g.best_shot(gm.world, me, foe, gm.wind, gm.tanks, g.WEAPONS[g.SHELL], [mate])
+        imp = gm.world.fly(gm.world.launch(me, a, p, g.WEAPONS[g.SHELL]), gm.wind, gm.tanks)
+        if imp is not None:
+            self.assertGreater(abs(imp[0] - mate.x), g.WEAPONS[g.SHELL].radius / gm.world.scale + gm.world.half)
+
+    def test_interceptors_let_team_shells_through(self):
+        gm = team_game()
+        a, mate = gm.tanks[0], gm.tanks[1]
+        mate.shield = True
+        gm.projectiles = [g.Projectile(mate.x, mate.y + 20, 0, -1, g.WEAPONS[g.SHELL], a)]
+        gm._fly(g.DT)
+        self.assertTrue(mate.shield)
+        foe = gm.tanks[2]
+        foe.shield = True
+        gm.projectiles = [g.Projectile(foe.x, foe.y + 20, 0, -1, g.WEAPONS[g.SHELL], a)]
+        gm._fly(g.DT)
+        self.assertFalse(foe.shield)
+
+    def test_team_match_finishes(self):
+        gm = team_game(kinds=("hard", "hard", "hard", "off"), teams=("A", "B", "B", "B"), unlock="all")
+        for _ in range(60 * 600):
+            gm.update(g.DT)
+            if gm.state == "over":
+                break
+        self.assertEqual(gm.state, "over")
+
+
+class SnowTest(unittest.TestCase):
+    def game(self, snow="heavy", seed=3):
+        return g.Game(1200, 600, random.Random(seed), settings={"snow": snow})
+
+    def snow_px(self, gm):
+        return int(np.isin(gm.world.mat, g.SNOWY).sum())
+
+    def test_round_starts_white_and_snow_piles_up(self):
+        gm = self.game()
+        start = self.snow_px(gm)
+        self.assertGreater(start, gm.world.w)              # a layer on every column
+        for t in gm.tanks:
+            self.assertTrue(gm.world.body_free(t.x, t.y))  # tanks stand on it, not in it
+        gm.state = "over"
+        gm.timer = 1e9
+        for _ in range(60 * 40):
+            gm.snow.update(g.DT)
+        self.assertGreater(self.snow_px(gm), start)
+        self.assertGreater(len(gm.snow.x), 0)
+
+    def test_snow_never_deeper_than_a_tank(self):
+        gm = self.game()
+        sn = gm.snow
+        for c in range(0, gm.world.w, 7):
+            sn.pending[c] = 500
+        sn._flush()
+        for c in range(0, gm.world.w, 7):
+            self.assertLessEqual(sn._depth(c, gm.world.surface(c)), sn.cap)
+
+    def test_off_means_no_flakes_and_no_snow(self):
+        gm = self.game("off")
+        gm.snow.update(g.DT)
+        self.assertEqual(len(gm.snow.x), 0)
+        self.assertEqual(self.snow_px(gm), 0)
+
+    def test_blast_throws_snow_up_and_it_comes_back(self):
+        gm = self.game()
+        t = gm.other
+        x = t.x + 120
+        before = self.snow_px(gm)
+        n = len(gm.snow.x)
+        gm.explode(x, gm.world.surface(x), g.WEAPONS[g.SHELL])
+        self.assertLess(self.snow_px(gm), before)
+        self.assertGreater(len(gm.snow.x), n)
+
+    def test_tracks_press_snow_flat(self):
+        gm = self.game()
+        sn, wd = gm.snow, gm.world
+        for c in range(wd.w):
+            sn.pending[c] = 12
+        sn._flush()
+        t = gm.active
+        c = int(t.x + wd.half + 3)
+        top = wd.surface(c)
+        d = sn._depth(c, top)
+        self.assertFalse(sn.press(t.x + wd.half + 3, 0))      # out of reach of the tracks
+        self.assertTrue(sn.press(t.x + wd.half + 3, wd.h))
+        self.assertLess(wd.surface(c), top)
+        self.assertEqual(wd.mat[wd.surface(c) - 1, c], g.PACKED)
+        self.assertLessEqual(sn._depth(c, wd.surface(c)), max(1, d // 3))
+
+    def test_barrel_wipes_hull_snow(self):
+        gm = self.game()
+        t = gm.active
+        t.snow = gm.snow.hull_cap
+        gm.snow._hulls()
+        t.angle += 30
+        gm.snow._hulls()
+        self.assertLess(t.snow, gm.snow.hull_cap * 0.2)
+
+    def test_crater_dirt_soils_snow(self):
+        gm = self.game()
+        wd = gm.world
+        c = int(gm.other.x + 150)
+        top = wd.surface(c)
+        gm.snow.soil(c + 0.5, top - 0.5)
+        self.assertEqual(wd.mat[top - 1, c], g.SLUSH)
+
+
+class SettingsTeamTest(unittest.TestCase):
+    def test_old_settings_get_teams_and_snow_defaults(self):
+        s = g.clean_settings({"players": [{"name": "a", "kind": "human"}, {"name": "b", "kind": "hard"}],
+                              "snow": "blizzard", "teams": 3})
+        self.assertEqual([p["team"] for p in s["players"]], ["A", "A", "B", "B"])
+        self.assertEqual((s["snow"], s["teams"]), ("light", "off"))
+        self.assertEqual(g.clean_settings({"players": [{"team": "C"}]})["players"][0]["team"], "A")
+
+
+class ReviewFixTest(unittest.TestCase):
+    def test_team_start_mode_is_fixed_for_the_match(self):
+        gm = team_game()
+        self.assertFalse(gm.pending_setup(gm.opts["players"], "sides"))
+        self.assertTrue(gm.pending_setup(gm.opts["players"], "random"))
+        gm.opts["teams"] = "off"
+        for _ in range(3):
+            gm.new_round()
+            a = [t.x for t in gm.tanks if t.team == "A"]
+            b = [t.x for t in gm.tanks if t.team == "B"]
+            self.assertLess(max(a), min(b))     # still sides until a new match
+
+    def test_cpu_volley_keeps_clear_of_teammates(self):
+        gm = team_game(seed=7)
+        me = gm.tanks[2]
+        mate = gm.tanks[3]
+        foe = gm.foes(me)[0]
+        mate.x = foe.x + 40 / gm.world.scale       # teammate parked right next to the target
+        mate.y = gm.world.support(mate.x, gm.world.h)
+        w = g.WEAPONS[g.TRIPLE]
+        a, p, miss = g.best_shot(gm.world, me, foe, gm.wind, gm.tanks, w, [mate])
+        if miss < 1e5:
+            for o in (-w.spread, 0, w.spread):
+                imp = gm.world.fly(gm.world.launch(me, a, p, w, spread=o), gm.wind, gm.tanks)
+                if imp is not None:
+                    self.assertGreaterEqual(abs(imp[0] - mate.x), w.radius / gm.world.scale + gm.world.half + 2)
+
+    def test_cpu_laser_never_planned_through_a_teammate(self):
+        gm = team_game(unlock="all", seed=4)
+        me = gm.tanks[0]
+        for _ in range(40):
+            a, p, w, enemy = gm.plan_cpu_shot(me)
+            if w == g.LASER:
+                self.assertFalse(gm._laser_hits_friend(me, a))
+
+
+class SecondReviewTest(unittest.TestCase):
+    def test_blast_without_snow_only_loosens_its_crater(self):
+        gm = g.Game(1200, 600, random.Random(2), settings={"snow": "off"})
+        gm.explode(600, gm.world.surface(600), g.WEAPONS[g.SHELL])
+        r = g.WEAPONS[g.SHELL].radius
+        self.assertLessEqual(gm.collapse["x1"] - gm.collapse["x0"], 2 * r + 6)
+
+    def test_cpu_aim_noise_never_lands_on_a_teammate(self):
+        for seed in range(6):
+            gm = team_game(kinds=("rookie", "rookie", "rookie", "rookie"), mode="random", seed=seed)
+            for me in gm.tanks:
+                for _ in range(4):
+                    a, p, w, _ = gm.plan_cpu_shot(me)
+                    if w not in (g.LASER, g.SHIELD, g.NUKE):
+                        self.assertTrue(gm._shot_spares_friends(me, a, p, g.WEAPONS[w]), (seed, me.name))
 
 
 if __name__ == "__main__":

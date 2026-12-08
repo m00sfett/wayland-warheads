@@ -14,11 +14,12 @@ os.environ.setdefault("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell")
 from PySide6.QtCore import (ClassInfo, Property, QElapsedTimer, QObject, QPointF, QRect,  # noqa: E402
                             QRectF, Qt, QTimer, QUrl, Signal, Slot)
 from PySide6.QtDBus import QDBusConnection, QDBusInterface  # noqa: E402
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QImage, QKeySequence,
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QKeySequence,
                            QLinearGradient,  # noqa: E402
                            QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient, QRegion)
 from PySide6.QtQml import QmlElement, QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickPaintedItem  # noqa: E402
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon  # noqa: E402
 
 from . import game as g  # noqa: E402
 from . import sfx  # noqa: E402
@@ -37,7 +38,10 @@ PALETTE = np.array([0x00000000, 0x00000000,          # air
                     0xFF8A5A2B, 0xFF7A4D22,          # dirt
                     0xFF4E9A2E, 0xFF3F8325,          # grass
                     0xFF5E3A1C, 0xFF52321A,          # deep dirt
-                    0xFF2A2420, 0xFF1E1A17],         # scorched
+                    0xFF2A2420, 0xFF1E1A17,          # scorched
+                    0xFFF4F7FB, 0xFFE6EDF5,          # snow
+                    0xFFC8D2DD, 0xFFBAC5D1,          # snow packed by tracks
+                    0xFFA8927E, 0xFF9B8470],         # snow with earth on it
                    np.uint32)
 FIRE = (QColor(255, 255, 240), QColor(255, 236, 128), QColor(255, 176, 56), QColor(230, 90, 30))
 MINI_FIRE = (QColor(255, 255, 255), QColor(200, 235, 255), QColor(120, 180, 255), QColor(60, 90, 200))
@@ -48,16 +52,16 @@ WEAPON_LOOK = ((QColor(190, 225, 255, 170), QColor(150, 210, 255), 3),     # Min
                (QColor(205, 255, 150, 170), QColor(170, 240, 90), 4),      # Triple Shot
                (QColor(255, 170, 90, 200), QColor(255, 120, 40), 8),       # Big Bertha
                (QColor(200, 170, 120, 190), QColor(160, 210, 90), 6),      # Quake
-               (QColor(200, 170, 120, 190), QColor(160, 210, 90), 8),      # Quake L
                (QColor(255, 120, 230, 200), QColor(255, 90, 220), 3),      # Laser
+               (QColor(200, 170, 120, 190), QColor(160, 210, 90), 8),      # Quake L
                (QColor(255, 90, 70, 210), QColor(255, 60, 40), 8),         # Nuke
                (QColor(154, 208, 255, 200), QColor(154, 208, 255), 3))     # Interceptors (never fly)
-FIRE_SFX = ("fire_mini", "fire_shell", "fire_triple", "fire_heavy", "fire_quake", "fire_quake", "fire_laser",
+FIRE_SFX = ("fire_mini", "fire_shell", "fire_triple", "fire_heavy", "fire_quake", "fire_laser", "fire_quake",
             "fire_nuke", "shield")
-BOOM_SFX = ("boom_mini", "boom_m", "boom_s", "boom_l", "boom_m", "boom_m", "boom_mini", "boom_l", "boom_mini")
-FLY = ("fly_mini", "fly_shell", "fly_triple", "fly_heavy", "fly_quake", "fly_quake", "fly_mini", "fly_nuke",
+BOOM_SFX = ("boom_mini", "boom_m", "boom_s", "boom_l", "boom_m", "boom_mini", "boom_m", "boom_l", "boom_mini")
+FLY = ("fly_mini", "fly_shell", "fly_triple", "fly_heavy", "fly_quake", "fly_mini", "fly_quake", "fly_nuke",
        "fly_mini")
-WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake", "Quake L", "Laser", "Nuke", "Intercept")
+WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake", "Laser", "Quake L", "Nuke", "Intercept")
 def wind_range(lo, hi):
     """Possible wind next turn cycle, in the HUD's 0-10 scale with arrows for the direction."""
     a, b = (f"{abs(w) / g.S_WIND * 10:.1f}" for w in (lo, hi))
@@ -76,9 +80,12 @@ LABELS = {
           "unlock": {"rounds": "By rounds", "wins": "By wins", "all": "All open"},
           "edges": {"vanish": "Vanish", "bounce": "Bounce", "wrap": "Wrap"},
           "ghost": {True: "On", False: "Off"},
-          "effects": {"full": "Full", "reduced": "Reduced"}}
-MENU = (("players", "Players"), ("terrain", "Terrain"), ("pixel", "Pixels"), ("unlock", "Unlocks"),
-        ("edges", "Side walls"), ("ghost", "Ghost trail"), ("effects", "Effects"), ("volume", "Volume"),
+          "effects": {"full": "Full", "reduced": "Reduced"},
+          "teams": {"off": "Off", "sides": "Sides", "random": "Mixed"},
+          "snow": {"off": "Off", "light": "Light", "medium": "Medium", "heavy": "Heavy"}}
+MENU = (("players", "Players"), ("teams", "Teams"), ("terrain", "Terrain"), ("pixel", "Pixels"),
+        ("unlock", "Unlocks"), ("edges", "Side walls"), ("ghost", "Ghost trail"), ("effects", "Effects"),
+        ("snow", "Snow"), ("volume", "Volume"),
         ("controls", "Controls"), ("new", "New match"), ("quit", "Quit game"))
 HOLD = {"aim_left": "left", "aim_right": "right", "power_up": "up", "power_down": "down",
         **{f"p{n}_{d}": f"p{n}_{d}" for n in range(1, g.MAX_PLAYERS + 1) for d in ("left", "right")}}
@@ -96,6 +103,9 @@ def key_name(code):
         return names[code]
     return QKeySequence(code).toString(QKeySequence.PortableText) or f"0x{code:x}"
 NEXT_ROUND = ("terrain", "pixel")
+TEAM_COLORS = {"A": QColor(120, 190, 255), "B": QColor(255, 140, 110)}
+FLAKE = QColor(236, 244, 255, 235)
+HULL_SNOW = QColor(244, 247, 251)
 FF_SPEED = 6
 
 
@@ -316,6 +326,9 @@ class GameView(QQuickPaintedItem):
         self._hud = {}
         self._menu_open = False
         self._menu_row = 0
+        self._minimized = False
+        self._ask_quit = False
+        self.can_minimize = False   # only with a tray icon to bring it back
         self._page, self._ctrl_row, self._capturing, self._key_note = "main", 0, "", ""
         self._player_row, self._renaming, self._name_buf = 0, -1, ""
         self._hud_slot = 1        # whose stats the left of the HUD shows
@@ -324,6 +337,9 @@ class GameView(QQuickPaintedItem):
         self.tops, self.tops_ver = None, None
         self.frame = 0
         self.font = QFont(UI_FONT)
+        self.badge_font = QFont(UI_FONT)
+        self.badge_font.setPixelSize(10)
+        self.badge_font.setBold(True)
         self.font.setPixelSize(15)
         self.font.setWeight(QFont.DemiBold)
         self.clock = QElapsedTimer()
@@ -348,6 +364,10 @@ class GameView(QQuickPaintedItem):
         return self._menu_open
     menuOpen = Property(bool, _get_menu_open, notify=menuChanged)
 
+    def _get_can_minimize(self):
+        return self.can_minimize
+    canMinimize = Property(bool, _get_can_minimize, notify=menuChanged)
+
     def _get_menu_row(self):
         return self._menu_row
     menuRow = Property(int, _get_menu_row, notify=menuChanged)
@@ -358,7 +378,8 @@ class GameView(QQuickPaintedItem):
             choices = [{"value": v, "text": LABELS[key][v]} for v in g.CHOICES.get(key, [])] \
                 if key in LABELS else []
             rows.append({"key": key, "label": label, "choices": choices,
-                         "nextRound": key in NEXT_ROUND})
+                         "nextRound": key in NEXT_ROUND or key == "teams",
+                         "pendingText": "next match" if key == "teams" else "next round"})
         return rows
     menuModel = Property("QVariantList", _get_menu_model, constant=True)
 
@@ -390,7 +411,8 @@ class GameView(QQuickPaintedItem):
         rows = []
         for i, p in enumerate(ps):
             name = self._name_buf if i == self._renaming else p["name"]
-            rows.append({"slot": i + 1, "name": name, "kind": p["kind"],
+            rows.append({"slot": i + 1, "name": name, "kind": p["kind"], "team": p["team"],
+                         "teams": self._settings["teams"] != "off",
                          "color": QColor.fromRgba(g.COLORS[i]),
                          "keys": " ".join(key_name(k) for k in self._settings["keys"][f"p{i + 1}_left"][:1]
                                           + self._settings["keys"][f"p{i + 1}_right"][:1]),
@@ -411,8 +433,7 @@ class GameView(QQuickPaintedItem):
     def _get_players_pending(self):
         if self.game is None or self.game.demo:
             return False
-        want = [(i + 1, p["name"], p["kind"]) for i, p in enumerate(self._settings["players"]) if p["kind"] != "off"]
-        return want != self.game.lineup
+        return self.game.pending_setup(self._settings["players"], self._settings["teams"])
     playersPending = Property(bool, _get_players_pending, notify=menuChanged)
 
     @Slot()
@@ -442,6 +463,37 @@ class GameView(QQuickPaintedItem):
         ps[i]["kind"] = kind
         self.setOption("players", ps)
         self.menuChanged.emit()
+
+    @Slot(int)
+    def toggleTeam(self, i):
+        ps = [dict(p) for p in self._settings["players"]]
+        if 0 <= i < len(ps):
+            ps[i]["team"] = "B" if ps[i]["team"] == "A" else "A"
+            self.setOption("players", ps)
+            self.menuChanged.emit()
+
+    def _get_ask_quit(self):
+        return self._ask_quit
+    askQuit = Property(bool, _get_ask_quit, notify=menuChanged)
+
+    @Slot()
+    def requestQuit(self):
+        """Q and the menu ask first: quitting by accident throws the match away."""
+        self._finish_rename(True)
+        self._ask_quit = True
+        self.ctl.reset()
+        for n in set(FLY):
+            self.sound.loop(n, False)
+        self.sound.loop("engine", False)
+        self.sound.play("click", 0.6)
+        self.menuChanged.emit()
+        self.forceActiveFocus()
+
+    @Slot()
+    def cancelQuit(self):
+        self._ask_quit = False
+        self.menuChanged.emit()
+        self.forceActiveFocus()
 
     @Slot(int)
     def startRename(self, i):
@@ -573,12 +625,28 @@ class GameView(QQuickPaintedItem):
     def quit(self):
         QGuiApplication.quit()
 
+    @Slot(bool)
+    def setMinimized(self, on):
+        """Hide the overlay (the game pauses) or bring it back; the tray icon toggles it."""
+        if on == self._minimized or (on and not self.can_minimize):
+            return
+        self._minimized = on
+        self.ctl.reset()
+        for n in set(FLY):
+            self.sound.loop(n, False)
+        self.sound.loop("engine", False)
+        w = self.window()
+        w.setVisible(not on)
+        if not on:
+            w.requestActivate()
+            self.forceActiveFocus()
+
     def _activate_row(self):
         key = MENU[self._menu_row][0]
         if key == "new":
             self.newMatch()
         elif key == "quit":
-            self.quit()
+            self.requestQuit()
         elif key == "controls":
             self.openControls()
         elif key == "players":
@@ -596,7 +664,9 @@ class GameView(QQuickPaintedItem):
     # --- input -------------------------------------------------------
     def mousePressEvent(self, e):
         self.forceActiveFocus()
-        if self._menu_open:
+        if self._ask_quit:
+            self.cancelQuit()
+        elif self._menu_open:
             self.toggleMenu()     # a click on the battlefield closes the menu
 
     def focusOutEvent(self, e):
@@ -614,6 +684,14 @@ class GameView(QQuickPaintedItem):
             self._rename_key(e)
             return
         rep = e.isAutoRepeat()
+        if self._ask_quit:
+            if rep:
+                return
+            if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Y) or self.key_map.get(k) == "quit":
+                self.quit()
+            else:                       # Esc, N or anything else: keep playing
+                self.cancelQuit()
+            return
         if self._menu_open and k in MENU_KEYS:
             self._menu_key(k, rep)      # navigation wins over whatever these keys are bound to
             return
@@ -630,7 +708,10 @@ class GameView(QQuickPaintedItem):
             self.setOption("mute", not self._settings["mute"])
             return
         if action == "quit" and not rep:
-            self.quit()
+            self.requestQuit()
+            return
+        if action == "minimize" and not rep:
+            self.setMinimized(True)
             return
         if self._menu_open:
             self._menu_key(k, rep)
@@ -671,6 +752,8 @@ class GameView(QQuickPaintedItem):
                 ks = g.KINDS
                 i = ks.index(self._settings["players"][r]["kind"])
                 self.setPlayerKind(r, ks[max(0, min(len(ks) - 1, i + (1 if k == Qt.Key_Right else -1)))])
+            elif k == Qt.Key_T and r < n and not rep:
+                self.toggleTeam(r)
             elif confirm:
                 if r < n:
                     self.startRename(r)
@@ -729,7 +812,7 @@ class GameView(QQuickPaintedItem):
         gm = self.game
         self.time += elapsed
         self.ff = self.ff and gm.cpu_only
-        if not self._menu_open:
+        if not self._menu_open and not self._minimized and not self._ask_quit:
             self.acc += elapsed * (FF_SPEED if self.ff else 1)
             while self.acc >= g.DT:
                 gm.update(g.DT, self.ctl)
@@ -769,7 +852,7 @@ class GameView(QQuickPaintedItem):
             elif name == "wreck":
                 self.sound.play("wreck")
             elif name == "round":
-                won = val is not None and not gm.tanks[val].cpu
+                won = gm.human_won()
                 self.sound.play("win" if won else "lose", 0.7)
         gm.events.clear()
         flying = FLY[max(g.WEAPONS.index(p.weapon) for p in gm.projectiles)] if gm.projectiles else None
@@ -782,7 +865,7 @@ class GameView(QQuickPaintedItem):
         win = self.window()
         if win is None:
             return
-        if self._menu_open:
+        if self._menu_open or self._ask_quit:
             key = "menu"
             region = QRegion(0, 0, win.width(), win.height())
         else:
@@ -839,16 +922,21 @@ class GameView(QQuickPaintedItem):
                 flash = max(flash, 1 - e.t / 0.45)
         t = self.time
         pending = [k for k in NEXT_ROUND if self._settings[k] != gm.round_opts[k]]
+        if not gm.demo and gm.pending_setup(self._settings["players"], self._settings["teams"]):
+            pending.append("teams")
         thinking = bool(act.cpu and gm.state == "aim" and gm.timer > 0 and not gm.message)
         tanks = [{"name": t.name, "hp": int(t.hp), "color": QColor.fromRgba(t.color), "alive": t.alive,
-                  "level": KIND_LABELS[t.level] if t.cpu else f"P{t.slot}",
+                  "level": (f"{t.team} · " if t.team else "") + (KIND_LABELS[t.level] if t.cpu else f"P{t.slot}"),
+                  "team": t.team,
                   "score": gm.score[i], "active": t is act and gm.state != "over",
                   "thinking": thinking and t is act,
                   "weapon": WEAPON_SHORT[t.weapon] if t is act and t.cpu and gm.state != "over" else ""}
                  for i, t in enumerate(gm.tanks) if t is not me]
+        if gm.teamed:     # own team first, then the other one
+            tanks.sort(key=lambda d: (d["team"] != me.team, d["team"]))
         hud = {
             "me": {"name": me.name, "hp": int(me.hp), "color": QColor.fromRgba(me.color),
-                   "score": gm.score[gm.tanks.index(me)]},
+                   "score": gm.score[gm.tanks.index(me)], "team": me.team},
             "meTurn": me is act and gm.state != "over",
             "tanks": tanks,
             "angle": g.display_angle(me.angle), "power": int(round(me.power)),
@@ -899,6 +987,7 @@ class GameView(QQuickPaintedItem):
                 self.draw_nuke(painter, e)
         for q in gm.particles:
             self.draw_particle(painter, q)
+        self.draw_flakes(painter, gm)
         for e in gm.effects:
             if e.kind != "nuke":
                 self.draw_effect(painter, e)
@@ -1026,6 +1115,14 @@ class GameView(QQuickPaintedItem):
                 k = (f - 0.66) / 0.34
                 tw = max(2, int(half * (0.55 - 0.25 * k)))
                 blk(x0 - tw, gy, 2 * tw + 1, 1, light if kind == "turret_l" else body)
+        cap = int(round(t.snow))
+        if cap:      # snow on the turret and on the hull beside it
+            tw = max(2, int(half * 0.3))
+            blk(x0 - tw, y + th, 2 * tw + 1, cap, HULL_SNOW)
+            shoulder = y + int(math.ceil(0.66 * th))
+            sw = max(1, half - 2 - max(2, int(half * 0.55)))
+            blk(x0 - half + 2, shoulder, sw, cap, HULL_SNOW)
+            blk(x0 + half - 1 - sw, shoulder, sw, cap, HULL_SNOW)
         p.setRenderHint(QPainter.Antialiasing, True)
         if not t.alive:
             return
@@ -1035,6 +1132,14 @@ class GameView(QQuickPaintedItem):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 150))
         p.drawRoundedRect(QRectF(cx - bw / 2 - 1, top - 1, bw + 2, 6), 3, 3)
+        if t.team:   # team badge left of the health bar
+            box = QRectF(cx - bw / 2 - 17, top - 5, 13, 13)
+            p.setBrush(TEAM_COLORS[t.team])
+            p.drawRoundedRect(box, 3, 3)
+            p.setFont(self.badge_font)
+            p.setPen(QColor(27, 19, 12))
+            p.drawText(box, Qt.AlignCenter, t.team)
+            p.setPen(Qt.NoPen)
         hpc = body if t.hp > 30 else QColor(255, 176, 56)
         p.setBrush(hpc)
         p.drawRoundedRect(QRectF(cx - bw / 2, top, max(2.0, bw * t.hp / 100), 4), 2, 2)
@@ -1064,6 +1169,18 @@ class GameView(QQuickPaintedItem):
             p.setBrush(QColor(255, 210, 90))
             p.drawPolygon(QPolygonF([QPointF(cx, top - 6 + bob), QPointF(cx - 6, top - 14 + bob),
                                      QPointF(cx + 6, top - 14 + bob)]))
+
+    def draw_flakes(self, p, gm):
+        sn = gm.snow
+        if not len(sn.x):
+            return
+        s, base = gm.world.scale, self.height()
+        sz = max(2, s)
+        p.setRenderHint(QPainter.Antialiasing, False)
+        for x, y in zip((sn.x * s).astype(int).tolist(), (base - sn.y * s).astype(int).tolist()):
+            if 0 <= y < base:
+                p.fillRect(x, y, sz, sz, FLAKE)
+        p.setRenderHint(QPainter.Antialiasing, True)
 
     def draw_particle(self, p, q):
         s = self.game.world.scale
@@ -1273,7 +1390,7 @@ class GameView(QQuickPaintedItem):
 def main(argv=None):
     argv = sys.argv if argv is None else argv
     OPTIONS["demo"] = "--demo" in argv
-    app = QGuiApplication(argv)
+    app = QApplication(argv)   # widgets only for the tray icon
     app.setApplicationName("wayland-warheads")
     for f in sorted((ROOT / "assets" / "fonts").glob("*.ttf")):
         QFontDatabase.addApplicationFont(str(f))
@@ -1300,6 +1417,14 @@ def main(argv=None):
     win.show()
     win.requestActivate()
     view.forceActiveFocus()
+    if QSystemTrayIcon.isSystemTrayAvailable():   # no tray: no way back, so no minimizing
+        tray = QSystemTrayIcon(QIcon(str(ROOT / "assets" / "wayland-warheads.png")), app)
+        tray.setToolTip("Wayland Warheads: click to hide or show")
+        tray.activated.connect(lambda reason: view.setMinimized(not view._minimized)
+                               if reason == QSystemTrayIcon.Trigger else None)
+        tray.show()
+        view.can_minimize = True
+        view.menuChanged.emit()
     for sig in (signal.SIGTERM, signal.SIGINT):   # quit cleanly so the KWin script gets unloaded
         signal.signal(sig, lambda *_: app.quit())
     app.aboutToQuit.connect(tracker.stop)

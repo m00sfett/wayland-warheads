@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.0 — 2026-12-08 (beta)
+
+- Team matches: under Options → Teams choose Sides (team A starts on the left, team B on the right) or
+  Mixed. Every player slot gets team A or B on the Players page (click or T): 2 against 1, 3 against 1,
+  2 against 2. Teams need at least three tanks and both teams filled, otherwise it is everyone for
+  themselves. The teams take turns, and within a team its tanks take turns. The round ends when only
+  one team is left, and every member of that team scores.
+- Friendly fire is on: shells hurt teammates like anyone else. Interceptors only stop enemy shells.
+  CPUs only aim at enemies, avoid shots that would land next to a teammate and don't fire the laser
+  through one. Tanks show an A or B badge next to their health bar, and the HUD lists them by team.
+- Snow (Options → Snow: Off, Light, Medium, Heavy). It falls with the game's wind: calm air lets it
+  drop straight, strong wind brings gusts, slanting flakes and blows snow off the crests. Each round
+  starts with a thin layer that keeps growing, up to about one tank height. Snow is real ground:
+  shells stop on it, and explosions throw it into the air, from where it drifts back down. Tracks
+  press it flat, the laser melts it, earth from craters leaves it brown, and it falls with the ground
+  when that caves in. Snow settles on the tanks too; swinging the barrel wipes it off.
+- Quitting asks first: Q and Quit game show Keep playing / Quit, and the game pauses meanwhile.
+  Enter or Q quits, Esc or a click on the battlefield keeps playing.
+- Weapon keys reordered: Laser moves from key 7 to key 6, Quake L from key 6 to key 7.
+- Quake L unlocks in round 5 instead of round 6; Nuke and Interceptors stay together in round 6.
+- A quake only works where it hits the ground. On a tank, Quake does nothing and Quake L does 3
+  damage. The CPU aims its quakes beside the target instead of onto it.
+- Minimize: a tray icon shows and hides the game with one click; the new HUD button and B (rebindable)
+  hide it too. The game pauses while hidden.
+
 ## 0.2.0 — 2026-12-08 (beta)
 
 - Up to four tanks per match. A new options page, Players, sets each slot to Human, a CPU level
