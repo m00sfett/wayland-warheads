@@ -13,7 +13,10 @@
 - Eight weapons: Mini Shell (one-shot kill on a direct hit), Shell, Triple Shot, Big Bertha,
   Quake S/M/L (cracks the ground, it collapses, everyone on it takes fall damage) and the Nuke.
   Bigger weapons unlock after a few rounds (by rounds, by wins or all open).
-- The whole flight path stays visible, plus a faint ghost trail of your last shot.
+- The whole flight path stays visible, plus a faint ghost trail of your last shot with the wind
+  it was fired in.
+- Ground that has nothing left below it falls down after every blast.
+- Every weapon looks and sounds different in flight and on impact; weapons are on keys 1–8.
 - Bigger tanks with a longer barrel; three pixel levels (Fine, Retro, Chunky).
 - Tanks climb steps and steep slopes (uphill costs more fuel) instead of getting stuck.
 - Fixed: a tank sometimes refused to drive after switching windows (a key release got lost).
