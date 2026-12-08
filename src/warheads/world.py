@@ -22,7 +22,7 @@ S_GRAVITY = 240.0
 S_V_PER_POWER = 8.4      # power 100 -> 840 px/s: crosses a 3000 px screen, apex ~1470 px
 S_WIND = 40.0            # max |wind| acceleration
 S_TANK_W, S_TANK_H, S_BARREL = 44, 20, 30
-CLIMB = {1: 6, 2: 4, 3: 2}   # max step a tank climbs, in game px per pixel level
+CLIMB = {1: 6, 2: 4, 3: 2}   # max step a tank climbs from a standstill, in game px per pixel level
 AIM_DOWN = 15.0              # the barrel may point this far below the horizon, on either side
 
 
@@ -44,6 +44,7 @@ class Tank:
     weapon: int = 1
     armed: tuple | None = None   # (angle, power) of a nuke prepared last turn
     shield: bool = False         # interceptors up until the own next turn
+    vx: float = 0.0          # driving speed, game px/s
     vy: float = 0.0
     fall_from: float | None = None
     shots: int = 0
@@ -115,6 +116,7 @@ class World:
         self.barrel = max(4, round(S_BARREL / s))
         self.pivot = self.th * 0.72
         self.climb = CLIMB.get(s, 2)
+        self.climb_run = max(self.climb + 1, round(self.th / 2))   # at full speed: half a hull
         self.version = 0
         self.dirty = None    # (x0, x1) columns changed since the last render, or None
         self.quake_phase = None

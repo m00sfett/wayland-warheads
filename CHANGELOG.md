@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 — unreleased
+
+- Driving gets easier: tanks speed up over a fraction of a second and roll out briefly when you let
+  go. With a run-up they climb steps up to half a tank high, so they get out of craters; from a
+  standing start the old limit applies.
+- Snow no longer traps you: the tracks push through snow up to the top of the hull, which slows the
+  tank and costs a little fuel. Only a drift higher than the tank stops it.
+- The barrel plows: aim it below the horizon towards where you drive and it throws the snow above
+  it out of the way. On a rise its tip can dig into the ground and stop the tank until you raise it.
+- Driving moves one pixel at a time, so how high a tank can climb no longer depends on the frame
+  rate or pixel level.
+
 ## 0.3.1 — 2026-12-08
 
 - CPUs no longer freeze the game for a moment when their turn starts: the search for their shot is

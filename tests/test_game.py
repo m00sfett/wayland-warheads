@@ -38,13 +38,42 @@ class DriveTest(unittest.TestCase):
             self.assertGreater(t.x, 260, scale)
             self.assertEqual(t.y, 60 + climb)
 
-    def test_blocked_by_higher_step(self):
-        wd = flat_world()
-        wd.mat[60:67, 240:] = DIRT
-        gm, t = self.game_on(wd)
-        self.drive(gm, 1)
-        self.assertLess(t.x, 240 - wd.half + 1)
-        self.assertEqual(t.y, 60)
+    def test_blocked_by_step_above_run_up_reach(self):
+        for scale in (1, 2, 3):
+            wd = flat_world(scale=scale)
+            wd.mat[60:61 + wd.climb_run, 240:] = DIRT
+            gm, t = self.game_on(wd)
+            self.drive(gm, 1)
+            self.assertLess(t.x, 240 - wd.half + 1, scale)
+            self.assertEqual(t.y, 60)
+            self.assertEqual(t.vx, 0)
+
+    def test_run_up_climbs_what_a_standing_start_cannot(self):
+        for scale in (1, 2, 3):
+            wd = flat_world(scale=scale)
+            wd.mat[60:60 + wd.climb_run, 240:] = DIRT
+            gm, t = self.game_on(wd)
+            t.x = 240 - wd.half - 1          # nose against the step: no run-up
+            self.drive(gm, 1)
+            self.assertEqual(t.y, 60, scale)
+            t.x = 240 - wd.half - 40 / scale     # a short run-up
+            self.drive(gm, 1)
+            self.assertEqual(t.y, 60 + wd.climb_run, scale)
+            self.assertGreater(t.x, 260, scale)
+
+    def test_speeds_up_and_rolls_out(self):
+        gm, t = self.game_on(flat_world())
+        gm.drive(1, DT)
+        self.assertLess(t.x - 200, 1)            # starts slowly
+        self.drive(gm, 1, 30)
+        x = t.x
+        gm.drive(0, DT)
+        self.assertGreater(t.x, x)               # keeps rolling for a moment
+        self.drive(gm, 0, 30)
+        self.assertEqual(t.vx, 0)
+        x = t.x
+        gm.drive(-1, DT)
+        self.assertLessEqual(t.x, x)             # reversing starts from a standstill
 
     def test_steep_slope_of_small_steps_costs_more_fuel(self):
         wd = flat_world()
@@ -296,6 +325,9 @@ class MultiTest(unittest.TestCase):
             gm.update(DT, ctl)
         self.assertGreater(b.x, x0)
         self.assertEqual(a.x, ax)
+        ctl.release("p2_right")
+        for _ in range(20):                        # rolls out
+            gm.update(DT, ctl)
         spent = b.dodged
         self.assertGreater(spent, 0)
         while gm.state != "aim" or gm.active is not b:
