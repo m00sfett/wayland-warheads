@@ -96,6 +96,7 @@ def key_name(code):
         return names[code]
     return QKeySequence(code).toString(QKeySequence.PortableText) or f"0x{code:x}"
 NEXT_ROUND = ("terrain", "pixel")
+FF_SPEED = 6
 
 
 def load_settings():
@@ -327,6 +328,7 @@ class GameView(QQuickPaintedItem):
         self.font.setWeight(QFont.DemiBold)
         self.clock = QElapsedTimer()
         self.acc = 0.0
+        self.ff = False          # fast-forward, only while no human is left alive
         self.time = 0.0
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -649,6 +651,8 @@ class GameView(QQuickPaintedItem):
             gm.cycle_weapon(1)
         elif action == "prev_weapon":
             gm.cycle_weapon(-1)
+        elif action == "fast_forward" and not rep:
+            self.ff = gm.cpu_only and not self.ff
         elif action == "new_round" and not rep:
             if gm.state == "over":
                 gm.score_round_and_restart()   # skip the wait, keep the point
@@ -724,8 +728,9 @@ class GameView(QQuickPaintedItem):
                                settings=self._settings)
         gm = self.game
         self.time += elapsed
+        self.ff = self.ff and gm.cpu_only
         if not self._menu_open:
-            self.acc += elapsed
+            self.acc += elapsed * (FF_SPEED if self.ff else 1)
             while self.acc >= g.DT:
                 gm.update(g.DT, self.ctl)
                 self.acc -= g.DT
@@ -739,6 +744,13 @@ class GameView(QQuickPaintedItem):
             self._update_mask(gm)
         self._update_hud(gm)
         self.update()
+
+    def _ff_hint(self, gm):
+        keys = self._settings["keys"]["fast_forward"]
+        if gm.demo or not gm.cpu_only or gm.state == "over" or not keys:
+            return ""
+        key = key_name(keys[0])
+        return f"Fast-forward ×{FF_SPEED} · {key} for normal speed" if self.ff else f"Only CPUs left · {key} to fast-forward"
 
     def _sounds(self, gm):
         for name, val in gm.events:
@@ -839,13 +851,14 @@ class GameView(QQuickPaintedItem):
                    "score": gm.score[gm.tanks.index(me)]},
             "meTurn": me is act and gm.state != "over",
             "tanks": tanks,
-            "angle": int(round(me.angle)), "power": int(round(me.power)),
+            "angle": g.display_angle(me.angle), "power": int(round(me.power)),
             "fuel": max(0.0, me.fuel / (g.S_FUEL / wd.scale)),
             "weapon": me.weapon, "weapons": weapons,
             "wind": gm.wind / g.S_WIND, "windText": f"{abs(gm.wind) / g.S_WIND * 10:.1f}",
             "windNext": wind_range(max(-g.S_WIND, gm.wind - g.WIND_STEP), min(g.S_WIND, gm.wind + g.WIND_STEP)),
             "round": gm.round_no,
             "message": gm.message or gm.banner,
+            "ffHint": self._ff_hint(gm),
             "over": gm.state == "over",
             "thinking": thinking,
             "shakeX": amp * math.sin(t * 57.0) * (0.6 + 0.4 * math.sin(t * 13.0)),
@@ -874,6 +887,8 @@ class GameView(QQuickPaintedItem):
             self.draw_tank(painter, gm, t)
         if self._settings["ghost"]:
             for t in gm.tanks:
+                if not t.alive:
+                    continue          # a knocked-out tank's last shot is no longer of interest
                 for tr in t.ghosts:   # dark underlay keeps it visible on bright wallpapers
                     self.draw_trail(painter, tr, QColor(0, 0, 0, 45), 3.0, True)
                     self.draw_trail(painter, tr, QColor(255, 255, 255, 80), 1.2, True)

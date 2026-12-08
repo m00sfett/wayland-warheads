@@ -20,6 +20,14 @@
 - New: Interceptors (key 9, one per round, from round 6). Raising them takes your turn; until your
   next turn they shoot down the first foreign shell that comes within blast range. Lasers get
   through. CPUs raise them against an armed nuke.
+- The barrel aims up to 15° below the horizon. The angle reads 0° at the horizon and 90° straight
+  up on either side, negative below.
+- Shell, Triple Shot and Big Bertha hit harder the faster they land (×0.85 to ×1.15) and up to
+  12 % harder again when they come down steeply.
+- Once no human is left alive, S fast-forwards the rest of the round at six times the speed.
+- The ground around each starting spot now eases into the landscape instead of ending in a step,
+  so you can drive off it.
+- Trails of knocked-out tanks disappear.
 - The HUD shows the tank whose turn it is (or your own) on the left and everyone else on the right,
   each with health, CPU level and wins. The last tank standing wins the round.
 

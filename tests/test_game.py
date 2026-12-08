@@ -150,6 +150,43 @@ class DriveTest(unittest.TestCase):
         gm.fire()
         self.assertFalse(gm.projectiles)
 
+    def test_spawn_spot_eases_into_the_terrain(self):
+        for seed in range(10):
+            gm = g.Game(3072, 500, random.Random(seed), settings={"terrain": "mountains", "pixel": 1})
+            wd = gm.world
+            for t in gm.tanks:
+                pad = wd.half + 3
+                self.assertTrue(all(wd.surface(c) == t.y for c in range(int(t.x) - pad, int(t.x) + pad + 1)))
+                for d in (-1, 1):
+                    gm.turn, gm.state, t.fuel, x0, y0 = gm.tanks.index(t), "aim", 1e9, t.x, t.y
+                    for _ in range(300):
+                        gm.drive(d, g.DT, tank=t)
+                    self.assertGreater(abs(t.x - x0), 2 * pad, (seed, t.name, d))
+                    t.x, t.y = x0, y0
+
+    def test_barrel_aims_down_to_minus_15_on_both_sides(self):
+        gm = g.Game(1200, 600, random.Random(1))
+        t = gm.active
+        while t.cpu:
+            gm._end_turn()
+            t = gm.active
+        c = g.Controls()
+        for key, limit in (("right", -15), ("left", 195)):
+            c.press(key)
+            for _ in range(2000):
+                gm.update(g.DT, c)
+            c.release(key)
+            self.assertEqual(t.angle, limit)
+            self.assertEqual(g.display_angle(t.angle), -15)
+        self.assertEqual([g.display_angle(a) for a in (0, 45, 90, 135, 180)], [0, 45, 90, 45, 0])
+
+    def test_cpu_only_once_no_human_lives(self):
+        players = [{"name": "A", "kind": "human"}, {"name": "B", "kind": "normal"}, {"name": "C", "kind": "ace"}]
+        gm = g.Game(1200, 600, random.Random(1), settings={"players": players})
+        self.assertFalse(gm.cpu_only)
+        gm.tanks[0].hp = 0
+        self.assertTrue(gm.cpu_only)
+
     def test_lost_key_release_does_not_block_driving(self):
         c = g.Controls()
         c.press("drive_left")      # its release never arrives
@@ -217,6 +254,23 @@ class WeaponTest(unittest.TestCase):
         below_air = cols[1:] & ~cols[:-1]                # solid pixel with air right under it
         self.assertFalse(below_air.any())
         self.assertLess(wd.surface(x), top)
+
+    def test_fast_steep_shells_hit_harder(self):
+        def shell(vx, vy):
+            return g.Projectile(0, 0, vx, vy, g.WEAPONS[g.SHELL], None)
+        slow, fast = g.impact_factor(shell(200, -200), 1), g.impact_factor(shell(500, -500), 1)
+        self.assertAlmostEqual(slow, 0.85)
+        self.assertAlmostEqual(g.impact_factor(shell(900, -100), 1), 1.15)
+        self.assertAlmostEqual(fast, 0.85 + 0.3 * (500 * 2 ** 0.5 - 400) / 450)   # 45 deg dive: no bonus yet ...
+        self.assertAlmostEqual(g.impact_factor(shell(0, -900), 1), 1.15 * (1 + g.DIVE_BONUS))   # ... straight down
+        self.assertAlmostEqual(g.impact_factor(shell(0, -450), 2), g.impact_factor(shell(0, -900), 1))
+        wd = flat_world()
+        gm = g.Game(600, 300, random.Random(1))
+        gm.world = wd
+        t = gm.tanks[1]
+        t.x, t.y = 300, 60
+        gm.explode(300, 62, g.WEAPONS[g.SHELL], t, boost=slow)
+        self.assertAlmostEqual(100 - t.hp, 45 * 0.85, delta=0.5)   # hurt() rounds
 
     def test_unlock_by_rounds_and_wins(self):
         gm = g.Game(1200, 600, random.Random(3))

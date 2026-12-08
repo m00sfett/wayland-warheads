@@ -29,7 +29,7 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 
 | Key | Action |
 |---|---|
-| ← / → | barrel angle |
+| ← / → | barrel angle (0° at the horizon to 90° straight up, down to −15°) |
 | ↑ / ↓ | shot power (hold Shift for faster) |
 | A / D | drive (limited fuel per turn); player 2 – 4: J / L, F / H, , / . |
 | 1 – 9, Tab | weapon: Mini Shell, Shell, Triple Shot, Big Bertha, Quake, Quake L, Laser, Nuke, Interceptors |
@@ -37,6 +37,7 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 | Esc / O | options (pauses the game) |
 | M | mute |
 | N | new round |
+| S | fast-forward once only CPUs are left |
 | Q | quit |
 
 All keys except Esc and 1 – 9 can be changed under Options → Controls, several per action.
@@ -49,6 +50,9 @@ range for the next cycle. The Nuke is not fired but armed: Fire locks angle and 
 your turn, and on your next turn Fire launches it, nothing else. An armed tank can't move, and any
 hit on it sets the nuke off where it stands. Interceptors (once per round) also take a turn: until
 your next turn they shoot down the first foreign shell that comes close. The Laser gets through.
+
+Shells, Triple Shots and Big Berthas hit a little harder the faster they land, and a little harder
+again when they come down steeply.
 
 If the keys don't respond, click the ground once. Only the ground, the tanks and the HUD bar take
 clicks; everything above stays click-through, so you can keep using your desktop. On KDE Plasma

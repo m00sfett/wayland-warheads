@@ -24,6 +24,7 @@ S_FALL_SAFE = 12.0
 FALL_DMG_PER_S = 0.75    # damage per screen px fallen beyond the safe height
 CLIMB = {1: 6, 2: 4, 3: 2}   # max step a tank climbs, in game px per pixel level
 TURN_ANGLE_SPEED = 40.0
+AIM_DOWN = 15.0              # the barrel may point this far below the horizon, on either side
 TURN_POWER_SPEED = 25.0
 MAX_PARTICLES = 1800
 
@@ -35,13 +36,15 @@ KEY_ACTIONS = (("aim_left", "Aim left"), ("aim_right", "Aim right"), ("power_up"
                ("power_down", "Power down"), ("fire", "Fire"), ("next_weapon", "Next weapon"),
                ("prev_weapon", "Previous weapon"),
                *((f"p{n}_{d}", f"P{n} drive {d}") for n in range(1, MAX_PLAYERS + 1) for d in ("left", "right")),
-               ("menu", "Options"), ("mute", "Mute"), ("new_round", "New round"), ("quit", "Quit"))
+               ("menu", "Options"), ("mute", "Mute"), ("new_round", "New round"),
+               ("fast_forward", "Fast-forward (CPUs only)"), ("quit", "Quit"))
 # P1 drives with A/D; the others need their own pair to dodge while someone else is shooting
 DRIVE_KEYS = {1: "AD", 2: "JL", 3: "FH", 4: ",."}
 DEFAULT_KEYS = {"aim_left": [K_LEFT], "aim_right": [K_RIGHT], "power_up": [K_UP], "power_down": [K_DOWN],
                 "fire": [ord(" "), K_RETURN, K_ENTER], "next_weapon": [K_TAB], "prev_weapon": [K_BACKTAB],
                 **{f"p{n}_{d}": [ord(ks[i])] for n, ks in DRIVE_KEYS.items() for i, d in enumerate(("left", "right"))},
-                "menu": [ord("O")], "mute": [ord("M")], "new_round": [ord("N")], "quit": [ord("Q")]}
+                "menu": [ord("O")], "mute": [ord("M")], "new_round": [ord("N")],
+                "fast_forward": [ord("S")], "quit": [ord("Q")]}
 MAX_KEYS = 4
 KEY_LIMIT = 0x01FFFFFF       # Qt.Key_unknown and above are not real keys
 # Esc always opens the menu and 1-9 pick weapons; modifiers (Shift = fine/fast aim) can't be bound
@@ -174,6 +177,8 @@ WEAPONS = (
 )
 MINI, SHELL, TRIPLE, BERTHA, QUAKE, QUAKE_L, LASER, NUKE, SHIELD = range(len(WEAPONS))
 WIND_STEP = 0.2 * S_WIND     # max wind change between turn cycles (2 on the HUD's 0-10 scale)
+IMPACT_V = (400.0, 850.0)    # screen px/s: shells at or below hit for x0.85, at or above for x1.15
+DIVE_BONUS = 0.12            # extra damage for a shell coming straight down, from 45 deg on
 INTERCEPT_R = 240.0          # screen px: a foreign shell this close to a shielded tank is shot down
 # CPU: chance to raise interceptors while a foe has a nuke armed
 SHIELD_CHANCE = {"rookie": 0.2, "normal": 0.5, "hard": 0.7, "veteran": 0.85, "ace": 0.95}
@@ -256,6 +261,20 @@ class Effect:
     speed: float = 0.0        # quake wave speed, game px/s
     x2: float = 0.0           # laser end point
     y2: float = 0.0
+
+
+def impact_factor(p, scale):
+    """Damage factor of a shell from its speed and how steeply it comes down when it lands."""
+    v = math.hypot(p.vx, p.vy) * scale
+    lo, hi = IMPACT_V
+    speed = 0.85 + 0.3 * min(1.0, max(0.0, (v - lo) / (hi - lo)))
+    dive = math.degrees(math.atan2(-p.vy, abs(p.vx)))
+    return speed * (1 + DIVE_BONUS * min(1.0, max(0.0, (dive - 45) / 45)))
+
+
+def display_angle(a):
+    """Barrel angle as shown: 0 at the horizon to 90 straight up, negative below, on either side."""
+    return round(a if a <= 90 else 180 - a)
 
 
 def generate_heights(w, h, terrain, rng):
@@ -590,17 +609,19 @@ class Game:
         for t in self.tanks:
             i, pad = int(t.x), wd.half + 3
             top = int(np.mean([wd.surface(c) for c in range(i - pad, i + pad + 1)]))
-            sub = wd.mat[:, i - pad:i + pad + 1]
-            for c in range(sub.shape[1]):   # level the spot, keep the material layers
-                col = sub[:, c].copy()
-                s0 = wd.surface(i - pad + c)
-                shift = top - s0
-                sub[:, c] = AIR
-                if shift >= 0:
-                    sub[shift:, c] = col[:wd.h - shift]
-                    sub[:shift, c] = DEEP
-                else:
-                    sub[:wd.h + shift, c] = col[-shift:]
+            gap = min((abs(o.x - t.x) for o in self.tanks if o is not t), default=wd.w)
+            ramp = int(max(0, min(4 * pad, gap / 2 - pad)))    # never reaches into a neighbour's spot
+            for c in range(max(0, i - pad - ramp), min(wd.w, i + pad + ramp + 1)):
+                # level the spot and ease it into the terrain around, keeping the material layers
+                d = max(0, abs(c - i) - pad)
+                shift = round((top - wd.surface(c)) * (0.5 + 0.5 * math.cos(math.pi * d / (ramp + 1))))
+                col = wd.mat[:, c].copy()
+                if shift > 0:
+                    wd.mat[shift:, c] = col[:wd.h - shift]
+                    wd.mat[:shift, c] = DEEP
+                elif shift < 0:
+                    wd.mat[:wd.h + shift, c] = col[-shift:]
+                    wd.mat[wd.h + shift:, c] = AIR
             t.y = top
         wd.touch()
         self.wind = r.uniform(-0.5, 0.5) * S_WIND
@@ -614,6 +635,11 @@ class Game:
         self.winner = None
         self.timer = 0.0
         self.start_turn()
+
+    @property
+    def cpu_only(self):
+        """No live human left: the rest may be fast-forwarded."""
+        return not any(t.alive and not t.cpu for t in self.tanks)
 
     @property
     def active(self):
@@ -674,7 +700,8 @@ class Game:
         """Barrel angle that lines the laser up with `enemy`, or None without a clear line."""
         dx = enemy.x - me.x
         dy = enemy.y + self.world.th / 2 - (me.y + self.world.pivot)
-        a = min(180.0, max(0.0, math.degrees(math.atan2(dy, dx))))
+        a = math.degrees(math.atan2(dy, dx))
+        a = min(180 + AIM_DOWN, max(-AIM_DOWN, a + 360 if a < -90 else a))
         _, _, hits = self.world.beam(me, a, self.tanks)
         return a if any(t is enemy and d == 0 for t, d in hits) else None
 
@@ -715,7 +742,7 @@ class Game:
         else:
             a, p, _ = best_shot(self.world, me, enemy, self.wind, self.tanks, WEAPONS[weapon])
             p = min(100, max(10, p + r.gauss(0, 6 * s)))
-        lo = 0 if weapon == LASER else 5
+        lo = -AIM_DOWN if weapon == LASER else 5
         a = min(180 - lo, max(lo, a + r.gauss(0, 3.5 * s)))
         return a, p, weapon, enemy
 
@@ -863,7 +890,7 @@ class Game:
                 self._cpu_aim(t, dt)
             elif ctl is not None and not t.armed:     # an armed nuke only launches
                 k = 3 if ctl.fast else 1
-                t.angle = min(180, max(0, t.angle + (ctl.left - ctl.right) * TURN_ANGLE_SPEED * k * dt))
+                t.angle = min(180 + AIM_DOWN, max(-AIM_DOWN, t.angle + (ctl.left - ctl.right) * TURN_ANGLE_SPEED * k * dt))
                 t.power = min(100, max(5, t.power + (ctl.up - ctl.down) * TURN_POWER_SPEED * k * dt))
                 self.driving = self.drive(ctl.drive_of(t.slot) if hasattr(ctl, "drive_of")
                                           else getattr(ctl, "drive", 0), dt)
@@ -920,7 +947,8 @@ class Game:
                 if p.owner is not None:
                     p.owner.ghosts.append(p.trail)
                 if hit != "out":
-                    self.explode(p.x, p.y, p.weapon, hit if isinstance(hit, Tank) else None)
+                    self.explode(p.x, p.y, p.weapon, hit if isinstance(hit, Tank) else None,
+                                 impact_factor(p, wd.scale) if p.weapon.kind == "shell" else 1.0)
 
     def _intercept(self, o, p):
         """The shielded tank's interceptors shoot `p` down: one shell, then the shield is spent."""
@@ -1054,7 +1082,7 @@ class Game:
             self._debris(t.x, t.y + wd.th / 2, 50, [0xFFFFD040, 0xFFFF7020, t.color, 0xFF404040])
             self.events.append(("wreck", 1.0))
 
-    def explode(self, x, y, weapon, direct=None):
+    def explode(self, x, y, weapon, direct=None, boost=1.0):
         wd = self.world
         r = weapon.radius / wd.scale
         if weapon.kind == "quake":
@@ -1086,7 +1114,7 @@ class Game:
                 if weapon.kind == "mini" and frac > 0.55:
                     self.hurt(t, 999)      # one-shot kill on a direct or near-direct hit
                 else:
-                    self.hurt(t, weapon.damage * (0.35 + 0.65 * frac))
+                    self.hurt(t, weapon.damage * boost * (0.35 + 0.65 * frac))
 
     def _quake(self, x, y, weapon, direct):
         """Start a quake: a wave runs outwards from the impact and cracks the ground where it passes."""

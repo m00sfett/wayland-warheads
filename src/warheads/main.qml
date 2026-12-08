@@ -77,6 +77,19 @@ Window {
             GameView { id: view; objectName: "view"; anchors.fill: parent; focus: true }
         }
 
+        Text {   // fast-forward offer once only CPUs are left
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: parent.height * 0.3 - height - 8
+            visible: !!win.hud.ffHint
+            text: win.hud.ffHint || ""
+            color: win.amber
+            font.family: uiFont
+            font.pixelSize: 20
+            font.weight: Font.DemiBold
+            style: Text.Raised
+            styleColor: "#5a3a10"
+        }
+
         // round result, centered in the sky
         Column {
             anchors.horizontalCenter: parent.horizontalCenter
