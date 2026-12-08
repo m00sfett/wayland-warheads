@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.0 — 2026-12-08 (beta)
+
+- Full-screen battlefield: shells fly across the whole monitor. Only the ground, the tanks and the
+  HUD catch clicks; the sky stays click-through. Shots above the screen get a marker on the top edge.
+- Follows Plasma's floating panel live (KWin script over D-Bus) and always sits right on top of it.
+- New HUD bar under the battlefield and an options panel (difficulty, terrain, pixel level, unlocks,
+  side walls, ghost trail, effects, volume); settings are saved in `~/.config/wayland-warheads/`.
+- Five CPU levels from Rookie to Ace. Even Ace never hits for sure.
+- Real bitmap terrain: craters remove the ground and its grass, tunnels and overhangs stay.
+  Four terrain styles from Flat to Insane.
+- Eight weapons: Mini Shell (one-shot kill on a direct hit), Shell, Triple Shot, Big Bertha,
+  Quake S/M/L (cracks the ground, it collapses, everyone on it takes fall damage) and the Nuke.
+  Bigger weapons unlock after a few rounds (by rounds, by wins or all open).
+- The whole flight path stays visible, plus a faint ghost trail of your last shot.
+- Bigger tanks with a longer barrel; three pixel levels (Fine, Retro, Chunky).
+- Tanks climb steps and steep slopes (uphill costs more fuel) instead of getting stuck.
+- Fixed: a tank sometimes refused to drive after switching windows (a key release got lost).
+- Effects: muzzle flash, smoke, sparks, burning wrecks, screen shake, dust, and a nuke with flash,
+  mushroom cloud, fireball, shock wave and falling ash. "Reduced" turns off flash and shake.
+- Sound: every effect is synthesized at start-up, no samples. Volume slider and mute (M).
+- Removed `--hard`; pick the difficulty in the options panel.
+
 ## 0.0.4 — 2026-12-07 (beta)
 
 - Bigger, more detailed tanks (15 × 7 px with wheels, shaded hull and a thicker barrel); hit box, blast reach and muzzle position scale with them.

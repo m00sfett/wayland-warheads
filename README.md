@@ -2,8 +2,9 @@
 
 <img src="assets/wayland-warheads.png" width="96" align="right" alt="Wayland Warheads icon">
 
-A tiny retro artillery game that sits on top of your taskbar. Two pixel tanks sit on a
-destructible hill profile drawn as a transparent Wayland overlay right above your taskbar and take turns lobbing shells at each other. Your opponent is the CPU.
+A tiny retro artillery game that sits on top of your taskbar. Two tanks sit on a destructible
+landscape drawn as a transparent Wayland overlay right above your taskbar and take turns lobbing
+shells at each other, right across your desktop. Your opponent is the CPU.
 
 ## Requirements
 
@@ -12,14 +13,13 @@ destructible hill profile drawn as a transparent Wayland overlay right above you
 - Python 3.11+, PySide6, numpy and layer-shell-qt. On Arch/CachyOS:
 
 ```bash
-sudo pacman -S pyside6 python-numpy layer-shell-qt
+sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 ```
 
 ## Running
 
 ```bash
 ./wayland-warheads                 # you vs. the CPU
-./wayland-warheads --hard          # a sharper-shooting CPU
 ./wayland-warheads --demo          # CPU vs. CPU
 ./wayland-warheads --screen DP-1   # pick a screen (default: the largest one)
 ```
@@ -31,14 +31,19 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt
 | ← / → | barrel angle |
 | ↑ / ↓ | shot power (hold Shift for faster) |
 | A / D | drive (limited fuel per turn) |
-| 1 / 2 / 3 | weapon: Shell, Big Bertha, Triple Shot |
+| 0 – 7, Tab | weapon: Mini Shell, Shell, Triple Shot, Big Bertha, Quake S/M/L, Nuke |
 | Space | fire |
+| Esc / O | options (pauses the game) |
+| M | mute |
 | N | new round |
-| Esc / Q | quit |
+| Q | quit |
 
-If the keys don't respond, click the hill strip once. The strip docks right on top of your
-taskbar (it respects the panel's reserved space), so the taskbar stays usable; windows behind
-the strip can't be clicked while the game is running.
+If the keys don't respond, click the ground once. Only the ground, the tanks and the HUD bar take
+clicks; everything above stays click-through, so you can keep using your desktop. On KDE Plasma
+the game follows a floating panel and sits right on top of it.
+
+Settings live in `~/.config/wayland-warheads/settings.json`, generated sounds in
+`~/.cache/wayland-warheads/`.
 
 ## Tests
 
@@ -48,8 +53,9 @@ python3 -m unittest discover -s tests
 
 ## Status
 
-Beta. No sound yet.
+Beta.
 
 ## License
 
-[GNU Affero General Public License v3.0](LICENSE)
+[GNU Affero General Public License v3.0](LICENSE). The bundled Fira Sans Condensed font is under
+the [SIL Open Font License](assets/fonts/OFL.txt).
