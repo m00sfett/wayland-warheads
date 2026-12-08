@@ -11,7 +11,8 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 DT = 1 / 60
-AIR, DIRT, GRASS, DEEP, SCORCH = 0, 1, 2, 3, 4
+AIR, DIRT, GRASS, DEEP, SCORCH, SNOW, PACKED, SLUSH = range(8)
+SNOWY = (SNOW, PACKED, SLUSH)   # fresh, pressed by tracks, dirtied by flying earth
 
 # --- tuning in screen pixels (same feel at every pixel level) --------------
 S_GRAVITY = 240.0
@@ -37,14 +38,14 @@ KEY_ACTIONS = (("aim_left", "Aim left"), ("aim_right", "Aim right"), ("power_up"
                ("prev_weapon", "Previous weapon"),
                *((f"p{n}_{d}", f"P{n} drive {d}") for n in range(1, MAX_PLAYERS + 1) for d in ("left", "right")),
                ("menu", "Options"), ("mute", "Mute"), ("new_round", "New round"),
-               ("fast_forward", "Fast-forward (CPUs only)"), ("quit", "Quit"))
+               ("fast_forward", "Fast-forward (CPUs only)"), ("minimize", "Minimize to tray"), ("quit", "Quit"))
 # P1 drives with A/D; the others need their own pair to dodge while someone else is shooting
 DRIVE_KEYS = {1: "AD", 2: "JL", 3: "FH", 4: ",."}
 DEFAULT_KEYS = {"aim_left": [K_LEFT], "aim_right": [K_RIGHT], "power_up": [K_UP], "power_down": [K_DOWN],
                 "fire": [ord(" "), K_RETURN, K_ENTER], "next_weapon": [K_TAB], "prev_weapon": [K_BACKTAB],
                 **{f"p{n}_{d}": [ord(ks[i])] for n, ks in DRIVE_KEYS.items() for i, d in enumerate(("left", "right"))},
                 "menu": [ord("O")], "mute": [ord("M")], "new_round": [ord("N")],
-                "fast_forward": [ord("S")], "quit": [ord("Q")]}
+                "fast_forward": [ord("S")], "minimize": [ord("B")], "quit": [ord("Q")]}
 MAX_KEYS = 4
 KEY_LIMIT = 0x01FFFFFF       # Qt.Key_unknown and above are not real keys
 # Esc always opens the menu and 1-9 pick weapons; modifiers (Shift = fine/fast aim) can't be bound
@@ -88,19 +89,22 @@ def bind_key(keys, action, key):
 
 LEVELS = ["rookie", "normal", "hard", "veteran", "ace"]
 KINDS = ["human"] + LEVELS + ["off"]
-DEFAULT_PLAYERS = [{"name": "YOU", "kind": "human"}, {"name": "CPU", "kind": "normal"},
-                   {"name": "CPU 3", "kind": "off"}, {"name": "CPU 4", "kind": "off"}]
+DEFAULT_PLAYERS = [{"name": "YOU", "kind": "human", "team": "A"}, {"name": "CPU", "kind": "normal", "team": "A"},
+                   {"name": "CPU 3", "kind": "off", "team": "B"}, {"name": "CPU 4", "kind": "off", "team": "B"}]
+TEAMS = ("A", "B")
 COLORS = (0xFF5CE65C, 0xFFF05050, 0xFF58A8FF, 0xFFE8C440)
 NAME_LEN = 10
 DEFAULTS = {"players": DEFAULT_PLAYERS, "terrain": "hills", "pixel": 1, "unlock": "rounds",
             "edges": "vanish", "ghost": True, "effects": "full", "volume": 70, "mute": False,
-            "keys": DEFAULT_KEYS}
+            "teams": "off", "snow": "light", "keys": DEFAULT_KEYS}
 CHOICES = {"terrain": ["flat", "hills", "mountains", "insane"],
            "pixel": [1, 2, 3],
            "unlock": ["rounds", "wins", "all"],
            "edges": ["vanish", "bounce", "wrap"],
            "ghost": [True, False],
            "effects": ["full", "reduced"],
+           "teams": ["off", "sides", "random"],
+           "snow": ["off", "light", "medium", "heavy"],
            "mute": [False, True]}
 
 # aim noise: (start, decay per shot, floor); angle sd = 3.5*s deg, power sd = 6*s
@@ -122,13 +126,23 @@ def clean_players(raw, difficulty=None):
         kind = p.get("kind")
         if kind not in KINDS:
             kind = difficulty if i == 1 and difficulty in LEVELS else d["kind"]
-        out.append({"name": clean_name(p.get("name"), d["name"]), "kind": kind})
+        team = p.get("team") if p.get("team") in TEAMS else d["team"]
+        out.append({"name": clean_name(p.get("name"), d["name"]), "kind": kind, "team": team})
     for p in out:
         if sum(q["kind"] != "off" for q in out) >= 2:
             break
         if p["kind"] == "off":
             p["kind"] = "normal"
     return out
+
+
+def make_lineup(players, teams):
+    """(slot, name, kind, team) of every tank in play. Teams need three tanks and both teams
+    filled; otherwise everyone plays for themselves (team "")."""
+    on = [(i + 1, p["name"], p["kind"], p["team"]) for i, p in enumerate(players) if p["kind"] != "off"]
+    if teams == "off" or len(on) < 3 or len({e[3] for e in on}) < 2:
+        return [e[:3] + ("",) for e in on]
+    return on
 
 
 def clean_settings(raw):
@@ -164,18 +178,18 @@ class Weapon:
     shake: float = 2.0       # screen px
 
 
-WEAPONS = (
+WEAPONS = (   # order = keys 1-9; a quake only works through the ground, a direct hit is a dud
     Weapon("Mini Shell", 9, 20, kind="mini", shake=1),
     Weapon("Shell", 16, 45),
     Weapon("Triple Shot", 12, 28, count=3, spread=5, ammo=3),
     Weapon("Big Bertha", 28, 60, ammo=2, unlock=2, shake=5),
-    Weapon("Quake", 11, 8, ammo=2, unlock=3, kind="quake", quake=(560, 170, 60), shake=8),
-    Weapon("Quake L", 14, 8, ammo=1, unlock=6, kind="quake", quake=(0, 260, 95), shake=12),
+    Weapon("Quake", 11, 0, ammo=2, unlock=3, kind="quake", quake=(560, 170, 60), shake=8),
     Weapon("Laser", 0, 60, ammo=1, unlock=4, kind="laser", shake=1),
+    Weapon("Quake L", 14, 3, ammo=1, unlock=5, kind="quake", quake=(0, 260, 95), shake=12),
     Weapon("Nuke", 190, 115, ammo=1, unlock=6, kind="nuke", shake=16),
     Weapon("Interceptors", 0, 0, ammo=1, unlock=6, kind="shield", shake=0),
 )
-MINI, SHELL, TRIPLE, BERTHA, QUAKE, QUAKE_L, LASER, NUKE, SHIELD = range(len(WEAPONS))
+MINI, SHELL, TRIPLE, BERTHA, QUAKE, LASER, QUAKE_L, NUKE, SHIELD = range(len(WEAPONS))
 WIND_STEP = 0.2 * S_WIND     # max wind change between turn cycles (2 on the HUD's 0-10 scale)
 IMPACT_V = (400.0, 850.0)    # screen px/s: shells at or below hit for x0.85, at or above for x1.15
 DIVE_BONUS = 0.12            # extra damage for a shell coming straight down, from 45 deg on
@@ -199,6 +213,7 @@ class Tank:
     cpu: bool = False
     level: str = "normal"    # CPU skill
     slot: int = 1            # player slot 1-4: picks the drive keys
+    team: str = ""           # "A" / "B" in team matches
     y: float = 0.0
     hp: float = 100.0
     power: float = 60.0
@@ -215,6 +230,7 @@ class Tank:
     ghosts: list = field(default_factory=list)   # trails of the last volley
     ghost_wind: float = 0.0                      # wind when that volley was fired
     smoke_t: float = 0.0
+    snow: float = 0.0        # game px of snow lying on the hull (only drawn)
 
     @property
     def alive(self):
@@ -531,22 +547,46 @@ class World:
         return moved
 
 
-def best_shot(world, shooter, target, wind, tanks, weapon=WEAPONS[1]):
+def keep_off(world, weapon):
+    """How far from a tank a shot must land not to hurt it (game px)."""
+    if weapon.kind == "quake":
+        return weapon.quake[0] / 2 / world.scale     # 0 for the big quake: it hits everyone anyway
+    return weapon.radius / world.scale + world.half + 2
+
+
+def best_shot(world, shooter, target, wind, tanks, weapon=WEAPONS[1], friends=()):
     """Grid search + refinement. Returns (angle, power, miss_distance in game px)."""
-    if weapon.kind == "quake" and not weapon.quake[0]:
-        keep_off = 0     # the big quake hits everyone anyway
-    elif weapon.kind == "quake":
-        keep_off = weapon.quake[0] / 2 / world.scale
-    else:
-        keep_off = weapon.radius / world.scale + world.half + 2
+    quake = weapon.kind == "quake"
+    keep_off_ = keep_off(world, weapon)
+    # a quake only works through the ground: aim just beside the target, never onto its hull
+    aim_x = target.x
+    if quake:
+        step = world.half + weapon.radius / world.scale + 2
+        aim_x = target.x + (step if target.x >= shooter.x else -step)
+        if not 0 <= aim_x < world.w:
+            aim_x = 2 * target.x - aim_x
+
+    side = [(i - (weapon.count - 1) / 2) * weapon.spread for i in range(weapon.count)]
+    side = [o for o in side if o] if friends else []   # outer shells, checked when teammates are near
+
+    def unsafe(x):
+        return abs(x - shooter.x) < keep_off_ or any(abs(x - f.x) < keep_off_ for f in friends)
 
     def score(a, p):
         imp = world.fly(world.launch(shooter, a, p, weapon), wind, tanks)
         if imp is None:
             return 1e9
-        d = abs(imp[0] - target.x) + 0.3 * abs(imp[1] - target.y)
-        if abs(imp[0] - shooter.x) < keep_off:
-            d += 1e6  # never blow yourself up
+        if quake and any(t.alive and abs(imp[0] - t.x) <= world.half + 0.5
+                         and t.y <= imp[1] <= t.y + world.th for t in tanks):
+            return 1e9      # a dud on a hull
+        d = abs(imp[0] - aim_x) + 0.3 * abs(imp[1] - target.y)
+        if unsafe(imp[0]):
+            d += 1e6  # never blow yourself or a teammate up
+        elif side and d < 1e5:    # every shell of the volley has to stay clear
+            for o in side:
+                imp2 = world.fly(world.launch(shooter, a, p, weapon, spread=o), wind, tanks)
+                if imp2 is not None and unsafe(imp2[0]):
+                    return d + 1e6
         return d
 
     best = (1e18, 45, 50)
@@ -559,6 +599,249 @@ def best_shot(world, shooter, target, wind, tanks, weapon=WEAPONS[1]):
             if 5 <= a <= 175 and 10 <= p <= 100:
                 best = min(best, (score(a, p), a, p))
     return best[1], best[2], best[0]
+
+
+SNOW_FLAKES = {"off": 0, "light": 60, "medium": 160, "heavy": 420}   # flakes per screen megapixel
+SNOW_SEED = {"off": 0, "light": 2, "medium": 4, "heavy": 6}           # screen px lying at round start
+S_FLAKE_FALL = 34.0      # screen px/s a flake sinks in still air
+S_FLAKE_DRIFT = 170.0    # screen px/s sideways in full wind
+S_HULL_SNOW = 6.0        # screen px of snow a hull can carry
+DIRT_COLORS = (0xFF8A5A2B, 0xFF6B4220)
+SNOW_FLUSH = 0.25        # s between terrain updates from settled flakes (one repaint each)
+
+
+class Snow:
+    """Falling flakes and the snow they leave: on the ground as terrain material (it stops shells,
+    and craters and collapses take it along) and on the hulls as a cap that is only drawn.
+    The game's wind drives it: calm air lets it fall straight, strong wind makes gusts, slanting
+    flakes and blows loose snow off the ground."""
+
+    def __init__(self, game):
+        self.gm, wd = game, game.world
+        self.rng = np.random.default_rng(game.rng.randrange(1 << 30))
+        self.x = self.y = self.vx = self.vy = self.ph = np.zeros(0)
+        self.pending = {}      # column -> flakes settled there since the last flush
+        self.dirty = None      # columns changed outside a flush (soil), repainted with it
+        self.flush_t = 0.0
+        self.t = 0.0
+        self.cap = wd.th       # deepest snow, about one tank height
+        self.hull_cap = S_HULL_SNOW / wd.scale
+        self.angles = {}
+        k = round(SNOW_SEED[game.opts["snow"]] / wd.scale)
+        if k:
+            solid = wd.mat != AIR
+            tops = np.where(solid.any(axis=0), wd.h - np.argmax(solid[::-1], axis=0), 0)
+            for c in range(wd.w):
+                wd.mat[tops[c]:min(wd.h, tops[c] + k), c] = SNOW
+            wd.touch()
+
+    @property
+    def level(self):
+        return self.gm.opts["snow"]
+
+    def wanted(self):
+        return int(SNOW_FLAKES.get(self.level, 0) * self.gm.sw * self.gm.sh / 1e6)
+
+    def add(self, x, y, vx, vy):
+        x, y = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(y, float))
+        n = len(x)
+        self.x, self.y = np.concatenate((self.x, x)), np.concatenate((self.y, y))
+        self.vx = np.concatenate((self.vx, np.broadcast_to(np.asarray(vx, float), n)))
+        self.vy = np.concatenate((self.vy, np.broadcast_to(np.asarray(vy, float), n)))
+        self.ph = np.concatenate((self.ph, self.rng.uniform(0, 6.3, n)))
+
+    def _target(self):
+        """Velocity the air pushes the flakes towards (game px/s), before each flake's wobble."""
+        wd, w = self.gm.world, self.gm.wind / S_WIND
+        storm = abs(w)
+        gust = 1 + storm * (0.5 * math.sin(self.t * 0.8) + 0.35 * math.sin(self.t * 2.3 + 1.7))
+        return w * S_FLAKE_DRIFT * gust / wd.scale, -S_FLAKE_FALL * (1 + 0.7 * storm) / wd.scale
+
+    def update(self, dt):
+        gm, wd = self.gm, self.gm.world
+        self.t += dt
+        n, want = len(self.x), self.wanted()
+        if n < want:     # the first fill spreads over the sky, later flakes come from the top
+            m = want - n
+            ys = self.rng.uniform(0, wd.h, m) if self.t <= dt else wd.h + self.rng.uniform(0, 30 / wd.scale, m)
+            self.add(self.rng.uniform(0, wd.w, m), ys, *self._target())
+        if len(self.x):
+            self._move(dt)
+        self._hulls()
+        self.flush_t += dt
+        if self.flush_t >= SNOW_FLUSH:
+            self.flush_t = 0.0
+            self._flush()
+
+    def _move(self, dt):
+        gm, wd = self.gm, self.gm.world
+        tx, ty = self._target()
+        tx = tx + 9 * np.sin(self.t * 1.7 + self.ph) / wd.scale
+        k = min(1.0, 2.0 * dt)
+        self.vx += (tx - self.vx) * k
+        self.vy += (ty - self.vy) * k
+        for p in gm.projectiles:     # a passing shell drags the flakes along
+            near = (self.x - p.x) ** 2 + (self.y - p.y) ** 2 < (12 / wd.scale) ** 2
+            self.vx[near] += (p.vx * 0.35 - self.vx[near]) * 0.5
+            self.vy[near] += (p.vy * 0.35 - self.vy[near]) * 0.5
+        self.x = (self.x + self.vx * dt) % wd.w
+        self.y += self.vy * dt
+        xi = self.x.astype(int).clip(0, wd.w - 1)
+        yi = self.y.astype(int)
+        inside = (yi >= 0) & (yi < wd.h)
+        hit = (yi < 0) | (inside & (wd.mat[yi.clip(0, wd.h - 1), xi] != AIR))
+        ground = hit & (yi >= -1)
+        for t in gm.tanks:           # hulls catch flakes before the ground does
+            on = (np.abs(self.x - t.x) <= wd.half) & (self.y >= t.y) & (self.y <= t.y + wd.th + t.snow) & ~hit
+            if on.any():
+                t.snow = min(self.hull_cap, t.snow + on.sum() / (2 * wd.half + 1))
+                hit |= on
+        if not hit.any():
+            return
+        idx = np.nonzero(hit)[0]
+        for c in xi[ground]:
+            self.pending[int(c)] = self.pending.get(int(c), 0) + 1
+        surplus = len(self.x) - self.wanted()
+        drop = idx[:max(0, surplus)]
+        keep = idx[max(0, surplus):]
+        if len(keep):                # back to the top of the sky
+            self.x[keep] = self.rng.uniform(0, wd.w, len(keep))
+            self.y[keep] = wd.h + self.rng.uniform(0, 30 / wd.scale, len(keep))
+            self.vx[keep], self.vy[keep] = self._target()
+        if len(drop):
+            m = np.ones(len(self.x), bool)
+            m[drop] = False
+            self.x, self.y, self.vx, self.vy, self.ph = (a[m] for a in (self.x, self.y, self.vx, self.vy, self.ph))
+
+    def _depth(self, c, top):
+        """Snow lying on top of column c (contiguous from the surface down), in game px."""
+        col = self.gm.world.mat[max(0, top - self.cap):top, c][::-1]
+        sn = np.isin(col, SNOWY)
+        return int(np.argmin(sn)) if not sn.all() else len(sn)
+
+    def _flush(self):
+        gm, wd = self.gm, self.gm.world
+        x0, x1 = (self.dirty or (wd.w, 0))
+        self.dirty = None
+        for c0, cnt in self.pending.items():
+            for _ in range(cnt):
+                c, top = c0, wd.surface(c0)
+                for _ in range(4):     # a flake rolls into a lower neighbouring column: even layers
+                    low = min(((wd.surface(n), n) for n in (c - 1, c + 1) if 0 <= n < wd.w), default=(top, c))
+                    # steeper than 45 degrees it slides; one step down it does half the time
+                    if low[0] > top - 1 or low[0] == top - 1 and self.rng.random() < 0.5:
+                        break
+                    top, c = low
+                if top >= wd.h or self._depth(c, top) >= self.cap \
+                        or any(abs(c - t.x) <= wd.half and t.y - 1 <= top < t.y + wd.th for t in gm.tanks):
+                    continue
+                wd.mat[top, c] = SNOW
+                x0, x1 = min(x0, c), max(x1, c + 1)
+        self.pending = {}
+        storm = abs(gm.wind) / S_WIND
+        if storm > 0.5 and self.level != "off":    # strong wind lifts loose snow off the ground
+            lift = []
+            for c in self.rng.integers(0, wd.w, int((storm - 0.5) * 2 * 40 * gm.sw / 1e3 * SNOW_FLUSH)):
+                top = wd.surface(c)
+                ridge = all(top >= wd.surface(n) for n in (c - 1, c + 1) if 0 <= n < wd.w)
+                if ridge and 0 < top <= wd.h and wd.mat[top - 1, c] == SNOW:   # wind takes the crests
+                    wd.mat[top - 1, c] = AIR
+                    lift.append((c + 0.5, top + 1))
+                    x0, x1 = min(x0, c), max(x1, c + 1)
+            if lift:
+                xs, ys = zip(*lift)
+                self.add(xs, ys, self._target()[0] * 1.4, 40 / wd.scale)
+        if x0 < x1:
+            wd.touch(x0, x1)
+
+    def _hulls(self):
+        """A swinging barrel wipes the snow off the hull; it drops beside the tank."""
+        wd = self.gm.world
+        for t in self.gm.tanks:
+            last = self.angles.get(id(t), t.angle)
+            self.angles[id(t)] = t.angle
+            da = t.angle - last
+            if t.snow > 0 and da:
+                wipe = min(t.snow, self.hull_cap * abs(da) / 25)
+                t.snow -= wipe
+                n = min(12, int(wipe * (2 * wd.half + 1) / 2) + (self.rng.random() < 0.5))
+                if n:
+                    side = 1 if da < 0 else -1      # the barrel sweeps the snow ahead of it
+                    self.add(t.x + self.rng.uniform(-wd.half, wd.half, n), np.full(n, t.y + wd.th + 1.0),
+                             side * self.rng.uniform(20, 50, n) / wd.scale, self.rng.uniform(10, 30, n) / wd.scale)
+
+    def shake_off(self, t):
+        wd = self.gm.world
+        n = min(20, int(t.snow * (2 * wd.half + 1) / 2))
+        if n:
+            self.add(t.x + self.rng.uniform(-wd.half, wd.half, n), np.full(n, t.y + wd.th + 1.0),
+                     self.rng.uniform(-60, 60, n) / wd.scale, self.rng.uniform(30, 80, n) / wd.scale)
+        t.snow = 0.0
+
+    def _clear(self, x, y, r):
+        """Remove snow within r of (x, y); returns (count, mask origin, mask)."""
+        wd = self.gm.world
+        x0, x1 = max(0, int(x - r - 1)), min(wd.w, int(x + r + 2))
+        y0, y1 = max(0, int(y - r - 1)), min(wd.h, int(y + r + 2))
+        if x0 >= x1 or y0 >= y1:
+            return 0, None
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        sub = wd.mat[y0:y1, x0:x1]
+        m = ((xx - x) ** 2 + (yy - y) ** 2 <= r * r) & np.isin(sub, SNOWY)
+        cnt = int(m.sum())
+        if cnt:
+            sub[m] = AIR
+            wd.touch(x0, x1)
+        return cnt, (xx[m], yy[m])
+
+    def blow(self, x, y, r):
+        """An explosion throws the snow around it into the air; it drifts back down later.
+        Returns the radius it cleared (0 without snow), so the caller lets what hung on it fall."""
+        wd = self.gm.world
+        for t in self.gm.tanks:
+            if t.snow and math.hypot(t.x - x, t.y + wd.th / 2 - y) < r + wd.half:
+                self.shake_off(t)
+        cnt, pts = self._clear(x, y, r)
+        if not cnt:
+            return 0.0
+        pick = self.rng.choice(cnt, min(cnt, 160), replace=False)
+        px, py = pts[0][pick] + 0.5, pts[1][pick] + 0.5
+        ang = np.arctan2(py - y, px - x)
+        v = self.rng.uniform(60, 200, len(px)) / wd.scale
+        self.add(px, py + 1, np.cos(ang) * v, np.abs(np.sin(ang)) * v + 60 / wd.scale)
+        return r
+
+    def melt(self, x, y, r):
+        self._clear(x, y, r)
+
+    def press(self, x, lim):
+        """Tracks at x flatten the snow under the hull to a third, packed hard; only snow whose top
+        is at or below `lim`, where the tracks actually reach. Returns True if any was pressed."""
+        wd = self.gm.world
+        i = int(x)
+        pressed = False
+        for c in range(max(0, i - wd.half), min(wd.w, i + wd.half + 1)):
+            top = wd.surface(c)
+            if top <= 0 or top > lim or wd.mat[top - 1, c] not in (SNOW, SLUSH):
+                continue
+            pressed = True
+            d = self._depth(c, top)
+            keep = max(1, d // 3)
+            wd.mat[top - d + keep:top, c] = AIR
+            wd.mat[top - d:top - d + keep, c] = np.where(wd.mat[top - d:top - d + keep, c] == SLUSH, SLUSH, PACKED)
+            self._mark(c)
+        return pressed
+
+    def soil(self, x, y):
+        wd = self.gm.world
+        xi, yi = int(x), int(y)
+        if 0 <= xi < wd.w and 0 <= yi < wd.h and wd.mat[yi, xi] in (SNOW, PACKED):
+            wd.mat[yi, xi] = SLUSH
+            self._mark(xi)
+
+    def _mark(self, c):
+        d = self.dirty
+        self.dirty = (c, c + 1) if d is None else (min(d[0], c), max(d[1], c + 1))
 
 
 class Game:
@@ -576,10 +859,10 @@ class Game:
     def new_match(self):
         """Player setup changes take effect here, not mid-match."""
         if self.demo:
-            self.lineup = [(1, "CPU 1", "normal"), (2, "CPU 2", "normal")]
+            self.lineup = [(1, "CPU 1", "normal", ""), (2, "CPU 2", "normal", "")]
         else:
-            self.lineup = [(i + 1, p["name"], p["kind"]) for i, p in enumerate(self.opts["players"])
-                           if p["kind"] != "off"]
+            self.lineup = make_lineup(self.opts["players"], self.opts["teams"])
+        self.match_teams = self.opts["teams"]     # how teams start, fixed for the match
         self.score = [0] * len(self.lineup)
         self.round_no = 0
         self.new_round()
@@ -596,16 +879,13 @@ class Game:
         self.world = wd = World(self.sw // s, self.sh // s, s, self.opts["edges"])
         wd.fill(generate_heights(wd.w, wd.h, self.opts["terrain"], r))
         n = len(self.lineup)
-        order = list(range(n))
-        if n > 2:
-            r.shuffle(order)      # with two, player 1 keeps the left side as before
-        seg = 0.88 / n
+        xs = self._spots(r)
         self.tanks = []
-        for k, (slot, name, kind) in enumerate(self.lineup):
-            x = (0.06 + (order[k] + r.uniform(0.2, 0.8)) * seg) * wd.w
+        for k, (slot, name, kind, team) in enumerate(self.lineup):
+            x = xs[k] * wd.w
             self.tanks.append(Tank(name, x, 45 if x < wd.w / 2 else 135, COLORS[(slot - 1) % len(COLORS)],
                                    cpu=kind != "human", level=kind if kind in LEVELS else "normal", slot=slot,
-                                   fuel=S_FUEL / s))
+                                   team=team, fuel=S_FUEL / s))
         for t in self.tanks:
             i, pad = int(t.x), wd.half + 3
             top = int(np.mean([wd.surface(c) for c in range(i - pad, i + pad + 1)]))
@@ -623,6 +903,9 @@ class Game:
                     wd.mat[:wd.h + shift, c] = col[-shift:]
                     wd.mat[wd.h + shift:, c] = AIR
             t.y = top
+        self.snow = Snow(self)
+        for t in self.tanks:
+            t.y = wd.support(t.x, wd.h)     # on top of the fresh snow
         wd.touch()
         self.wind = r.uniform(-0.5, 0.5) * S_WIND
         self.projectiles, self.effects, self.particles, self.timers = [], [], [], []
@@ -632,9 +915,46 @@ class Game:
         self.turn = self.cycle_first = r.randrange(n)
         self.message = ""
         self.banner, self.banner_t = "", 0.0
-        self.winner = None
+        self.winner, self.winner_team = None, ""
+        self.team_last, self.cycle_seen = {}, set()
         self.timer = 0.0
         self.start_turn()
+
+    def _spots(self, r):
+        """Starting x of each tank in the lineup, as a fraction of the width."""
+        n = len(self.lineup)
+        if self.teamed and self.match_teams == "sides":     # team A left, team B right
+            xs = [0.0] * n
+            for team, start in (("A", 0.06), ("B", 0.53)):
+                ks = [k for k, e in enumerate(self.lineup) if e[3] == team]
+                seg = 0.41 / len(ks)
+                for j, k in enumerate(ks):
+                    xs[k] = start + (j + r.uniform(0.2, 0.8)) * seg
+            return xs
+        order = list(range(n))
+        if n > 2:
+            r.shuffle(order)      # with two, player 1 keeps the left side as before
+        seg = 0.88 / n
+        return [0.06 + (order[k] + r.uniform(0.2, 0.8)) * seg for k in range(n)]
+
+    def pending_setup(self, players, teams):
+        """True if these player and team settings differ from the running match."""
+        lineup = make_lineup(players, teams)
+        return lineup != self.lineup or any(e[3] for e in lineup) and teams != self.match_teams
+
+    @property
+    def teamed(self):
+        return any(e[3] for e in self.lineup)
+
+    @staticmethod
+    def allied(a, b):
+        return a is b or bool(a.team) and a.team == b.team
+
+    def foes(self, me):
+        return [t for t in self.tanks if t.alive and not self.allied(t, me)]
+
+    def friends(self, me):
+        return [t for t in self.tanks if t.alive and t is not me and self.allied(t, me)]
 
     @property
     def cpu_only(self):
@@ -648,7 +968,7 @@ class Game:
     @property
     def other(self):
         """The CPU's current target, or for a human the next live opponent."""
-        foes = [t for t in self.tanks if t is not self.active and t.alive] or \
+        foes = self.foes(self.active) or [t for t in self.tanks if not self.allied(t, self.active)] or \
             [t for t in self.tanks if t is not self.active]
         if self.cpu_plan is not None and self.cpu_plan[3] in foes:
             return self.cpu_plan[3]
@@ -670,6 +990,8 @@ class Game:
         t.fuel = max(0.0, S_FUEL / self.world.scale - t.dodged)   # dodging ate into this turn
         t.dodged = 0.0
         t.shield = False
+        self.team_last[t.team] = self.turn
+        self.cycle_seen.add(id(t))
         if t.armed:
             t.weapon = NUKE
             t.angle, t.power = t.armed
@@ -687,7 +1009,7 @@ class Game:
             self.banner, self.banner_t = f"{t.name}: nuke armed, Fire launches it", 2.2
 
     def pick_target(self, me):
-        foes = [t for t in self.tanks if t is not me and t.alive]
+        foes = self.foes(me) or [t for t in self.tanks if t is not me and t.alive]
         smart = me.level in ("veteran", "ace")
         if smart and any(t.armed for t in foes):
             return next(t for t in foes if t.armed)     # set off the nuke before it flies
@@ -702,6 +1024,8 @@ class Game:
         dy = enemy.y + self.world.th / 2 - (me.y + self.world.pivot)
         a = math.degrees(math.atan2(dy, dx))
         a = min(180 + AIM_DOWN, max(-AIM_DOWN, a + 360 if a < -90 else a))
+        if self._laser_hits_friend(me, a):
+            return None       # a teammate stands on the line
         _, _, hits = self.world.beam(me, a, self.tanks)
         return a if any(t is enemy and d == 0 for t, d in hits) else None
 
@@ -710,7 +1034,7 @@ class Game:
         enemy = enemy or self.pick_target(me)
         if me.armed:
             return *me.armed, NUKE, enemy
-        if self.usable(me, SHIELD) and any(t.armed and t.alive for t in self.tanks if t is not me) \
+        if self.usable(me, SHIELD) and any(t.armed for t in self.foes(me)) \
                 and r.random() < SHIELD_CHANCE.get(level, 0.5):
             return me.angle, me.power, SHIELD, enemy
         smart = level in ("veteran", "ace")
@@ -738,13 +1062,34 @@ class Game:
         start, decay, floor = AIM.get(level, AIM["normal"])
         s = max(floor, start * decay ** ranged)
         if weapon == LASER:
-            a, p = laser, me.power
-        else:
-            a, p, _ = best_shot(self.world, me, enemy, self.wind, self.tanks, WEAPONS[weapon])
-            p = min(100, max(10, p + r.gauss(0, 6 * s)))
-        lo = -AIM_DOWN if weapon == LASER else 5
-        a = min(180 - lo, max(lo, a + r.gauss(0, 3.5 * s)))
-        return a, p, weapon, enemy
+            a = min(180 + AIM_DOWN, max(-AIM_DOWN, laser + r.gauss(0, 3.5 * s)))
+            if not self._laser_hits_friend(me, a):
+                return a, me.power, weapon, enemy
+            weapon = SHELL        # the aim noise swung the beam onto a teammate: a shell instead
+        a0, p0, _ = best_shot(self.world, me, enemy, self.wind, self.tanks, WEAPONS[weapon], self.friends(me))
+        for _ in range(6):        # aim noise, but never one that swings the shot onto a teammate
+            a = min(175, max(5, a0 + r.gauss(0, 3.5 * s)))
+            p = min(100, max(10, p0 + r.gauss(0, 6 * s)))
+            if self._shot_spares_friends(me, a, p, WEAPONS[weapon]):
+                return a, p, weapon, enemy
+        return a0, p0, weapon, enemy
+
+    def _shot_spares_friends(self, me, a, p, weapon):
+        """Every shell of this shot lands clear of the shooter's teammates."""
+        friends = self.friends(me)
+        if not friends:
+            return True
+        k = keep_off(self.world, weapon)
+        for i in range(weapon.count):
+            o = (i - (weapon.count - 1) / 2) * weapon.spread
+            imp = self.world.fly(self.world.launch(me, a, p, weapon, spread=o), self.wind, self.tanks)
+            if imp is not None and any(abs(imp[0] - f.x) < k for f in friends):
+                return False
+        return True
+
+    def _laser_hits_friend(self, me, a):
+        _, _, hits = self.world.beam(me, a, self.tanks)
+        return any(self.allied(t, me) and d <= LASER_GRAZE / self.world.scale for t, d in hits)
 
     # --- player actions ---------------------------------------------
     def select_weapon(self, i):
@@ -813,6 +1158,7 @@ class Game:
             v = self.rng.uniform(20, 90) / wd.scale
             self._particle(x1, y1, v * math.cos(a), v * math.sin(a), 0.5,
                            self.rng.choice((0xFFFFFFFF, 0xFFFF9AF0, 0xFFFF4FD8)), "spark", 1)
+        self.snow.melt(x1, y1, 10 / wd.scale)    # the beam melts the snow where it hits the ground
         graze = LASER_GRAZE / wd.scale
         for victim, d in hits:   # it goes through tanks: everyone on the line takes the damage
             if d == 0:
@@ -867,11 +1213,14 @@ class Game:
         nx = min(wd.w - wd.half - 1, max(wd.half, t.x + direction * S_DRIVE_SPEED / wd.scale * dt))
         if nx == t.x:
             return False
-        ny = wd.support(nx, int(round(t.y)) + wd.climb)   # highest ground within climbing reach
+        lim = int(round(t.y)) + wd.climb
+        ny = wd.support(nx, lim)   # highest ground within climbing reach
         if ny < t.y - wd.climb:
             ny = t.y          # rolls over an edge and falls from there
         if not wd.body_free(nx, ny):
             return False      # wall or overhang in the way
+        if self.snow.press(nx, lim):    # the tracks flatten the snow they roll onto
+            ny = max(min(ny, wd.support(nx, lim)), t.y - wd.climb)
         cost = abs(nx - t.x) + max(0.0, ny - t.y) * 1.5
         t.fuel -= cost
         if dodge:
@@ -912,6 +1261,7 @@ class Game:
                 tm[1]()
         self._fly(dt)
         self._quakes(dt)
+        self.snow.update(dt)
         for e in list(self.effects):
             e.t += dt
             if e.t >= e.dur:
@@ -936,7 +1286,8 @@ class Game:
             if p.weapon.kind == "nuke" or p.weapon.radius >= 28:
                 if self.rng.random() < 0.6:
                     self._particle(p.x, p.y, 0, 3, 1.4, 0xFFB0B0B0, "smoke", self.rng.uniform(3, 6))
-            guard = next((o for o in self.tanks if o.shield and o.alive and o is not p.owner
+            guard = next((o for o in self.tanks if o.shield and o.alive
+                          and not (p.owner is not None and self.allied(o, p.owner))
                           and math.hypot(o.x - p.x, o.y + wd.th / 2 - p.y) < INTERCEPT_R / wd.scale), None)
             if guard is not None:
                 self._intercept(guard, p)
@@ -981,6 +1332,8 @@ class Game:
             q.x += q.vx * dt
             q.y += q.vy * dt
             landed = q.kind in ("debris", "spark", "ash") and wd.solid(q.x, q.y)
+            if landed and q.kind == "debris" and q.color in DIRT_COLORS:
+                self.snow.soil(q.x, q.y)       # earth from a crater stays brown on the snow
             if q.life <= 0 or landed:
                 self.particles.remove(q)
         for t in self.tanks:     # burning wrecks
@@ -1067,6 +1420,7 @@ class Game:
             return
         wd = self.world
         t.hp = max(0, t.hp - dmg)
+        self.snow.shake_off(t)
         if t.armed:      # a hit sets off the armed nuke where it stands
             t.armed = None
             x, y = t.x, t.y + wd.th / 2
@@ -1086,8 +1440,16 @@ class Game:
         wd = self.world
         r = weapon.radius / wd.scale
         if weapon.kind == "quake":
-            self._quake(x, y, weapon, direct)
+            if direct is None:
+                self._quake(x, y, weapon)
+            else:   # a dud on a tank: Quake L still does its damage, no wave
+                self.hurt(direct, weapon.damage)
+                for _ in range(6):
+                    self._particle(x + self.rng.uniform(-r, r) * 0.5, y, self.rng.uniform(-8, 8),
+                                   self.rng.uniform(4, 12), 1.2, 0xFF9A8A78, "dust", self.rng.uniform(4, 8))
+                self.events.append(("boom", MINI))
             return
+        blown = self.snow.blow(x, y, r * 2 + 6 / wd.scale)
         if weapon.kind == "nuke":
             self.effects.append(Effect("nuke", x, y, r, NUKE_LEN, shake=weapon.shake))
             self.effects.append(Effect("shock", x, y, r * 4, 1.2, blocking=False))
@@ -1098,7 +1460,8 @@ class Game:
             self.effects.append(Effect("blast", x, y, r, 0.35 + r * wd.scale / 120, shake=weapon.shake,
                                        style=style))
             wd.crater(x, y, r)
-        self.loosen(x - r - 2, x + r + 3)
+        reach = max(r, blown)
+        self.loosen(x - reach - 2, x + reach + 3)
         self.events.append(("nuke", 1.0) if weapon.kind == "nuke" else ("boom", WEAPONS.index(weapon)))
         self._debris(x, y, int(min(120, weapon.radius * 2.2)), [0xFF8A5A2B, 0xFF6B4220, 0xFF4E8F2E, 0xFFFFC040])
         for _ in range(int(min(40, 4 + weapon.radius / 3))):
@@ -1116,12 +1479,13 @@ class Game:
                 else:
                     self.hurt(t, weapon.damage * boost * (0.35 + 0.65 * frac))
 
-    def _quake(self, x, y, weapon, direct):
+    def _quake(self, x, y, weapon):
         """Start a quake: a wave runs outwards from the impact and cracks the ground where it passes."""
         wd = self.world
         width, depth, drop = weapon.quake
         half = (width / 2 / wd.scale) if width else wd.w
         speed = (650 if width else 1300) / wd.scale
+        self.snow.blow(x, y, weapon.radius / wd.scale * 2)
         wd.crater(x, y, weapon.radius / wd.scale)
         self.quakes.append({"x": x, "half": half, "depth": depth / wd.scale, "drop": drop / wd.scale,
                             "speed": speed, "t": 0.0, "done": 0, "chunk": max(2, round(10 / wd.scale)),
@@ -1129,8 +1493,6 @@ class Game:
         self.effects.append(Effect("quake", x, y, half, min(half, wd.w) / speed + 1.3, shake=weapon.shake,
                                    speed=speed))
         self.events.append(("quake", 1.0 if not width else 0.4))
-        if direct is not None:
-            self.hurt(direct, weapon.damage)
         self.loosen(x - 4, x + 4, dust=True)
 
     def _quakes(self, dt):
@@ -1207,9 +1569,31 @@ class Game:
                 amp = max(amp, e.shake * (1 - k) ** 2)
         return amp
 
+    def _round_over(self):
+        live = [t for t in self.tanks if t.alive]
+        return len(live) < 2 or self.teamed and len({t.team for t in live}) == 1
+
+    def _next_team_turn(self):
+        """Teams take turns; within a team its tanks take turns. A team whose tanks are all gone
+        is skipped, so the last team keeps shooting until the round ends."""
+        cur = self.active.team
+        other = "B" if cur == "A" else "A"
+        team = other if any(t.alive and t.team == other for t in self.tanks) else cur
+        n = len(self.tanks)
+        last = self.team_last.get(team, -1)
+        return next(i % n for i in range(last + 1, last + n + 1)
+                    if self.tanks[i % n].team == team and self.tanks[i % n].alive)
+
     def _end_turn(self):
         alive = [t.alive for t in self.tanks]
-        if sum(alive) >= 2:
+        if not self._round_over() and self.teamed:
+            if all(id(t) in self.cycle_seen for t in self.tanks if t.alive):
+                self.wind = self.next_wind()     # every tank had a turn: the wind may change now
+                self.cycle_seen = set()
+            self.turn = self._next_team_turn()
+            self.start_turn()
+            return
+        if not self._round_over():
             n = len(self.tanks)
             nxt = next(i for i in range(self.turn + 1, self.turn + n + 1) if alive[i % n])
             if any(i % n == self.cycle_first for i in range(self.turn + 1, nxt + 1)):
@@ -1225,15 +1609,29 @@ class Game:
         else:
             self.winner = alive.index(True)
             w = self.tanks[self.winner]
-            self.message = "YOU WIN!" if w.name == "YOU" else f"{w.name} WINS!"
+            self.winner_team = w.team
+            if w.team:
+                self.message = f"TEAM {w.team} WINS!"
+            else:
+                self.message = "YOU WIN!" if w.name == "YOU" else f"{w.name} WINS!"
         self.events.append(("round", self.winner))
+
+    def human_won(self):
+        """The round went to a human, or to a team with a human in it."""
+        if self.winner is None:
+            return False
+        w = self.tanks[self.winner]
+        return any(not t.cpu and (t is w or self.winner_team and t.team == self.winner_team)
+                   for t in self.tanks)
 
     def next_wind(self):
         return min(S_WIND, max(-S_WIND, self.wind + self.rng.uniform(-1, 1) * WIND_STEP))
 
     def score_round_and_restart(self):
         if self.state == "over" and self.winner is not None:
-            self.score[self.winner] += 1
+            for i, t in enumerate(self.tanks):     # in a team match every member scores
+                if i == self.winner or self.winner_team and t.team == self.winner_team:
+                    self.score[i] += 1
         self.new_round()
 
 

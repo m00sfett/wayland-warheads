@@ -32,13 +32,14 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 | ← / → | barrel angle (0° at the horizon to 90° straight up, down to −15°) |
 | ↑ / ↓ | shot power (hold Shift for faster) |
 | A / D | drive (limited fuel per turn); player 2 – 4: J / L, F / H, , / . |
-| 1 – 9, Tab | weapon: Mini Shell, Shell, Triple Shot, Big Bertha, Quake, Quake L, Laser, Nuke, Interceptors |
+| 1 – 9, Tab | weapon: Mini Shell, Shell, Triple Shot, Big Bertha, Quake, Laser, Quake L, Nuke, Interceptors |
 | Space / Enter | fire |
 | Esc / O | options (pauses the game) |
 | M | mute |
 | N | new round |
 | S | fast-forward once only CPUs are left |
-| Q | quit |
+| B | minimize to the tray |
+| Q | quit (asks first) |
 
 All keys except Esc and 1 – 9 can be changed under Options → Controls, several per action.
 
@@ -54,9 +55,22 @@ your next turn they shoot down the first foreign shell that comes close. The Las
 Shells, Triple Shots and Big Berthas hit a little harder the faster they land, and a little harder
 again when they come down steeply.
 
+Quakes only work where they hit the ground. A Quake that lands on a tank does nothing; a Quake L
+that lands on one does 3 damage and no wave.
+
 If the keys don't respond, click the ground once. Only the ground, the tanks and the HUD bar take
 clicks; everything above stays click-through, so you can keep using your desktop. On KDE Plasma
 the game follows a floating panel and sits right on top of it.
+
+With three or four tanks you can play in teams (Options → Teams, then pick A or B per player on the
+Players page): 2 against 1, 3 against 1 or 2 against 2, humans and CPUs mixed. The teams take turns,
+shells hurt teammates too, and the round goes to the last team standing.
+
+Snow (Options → Snow) falls with the game's wind and piles up as real ground: explosions throw it
+into the air, tracks press it flat, and swinging the barrel wipes it off your tank.
+
+Click the tray icon to hide the game and click it again to bring it back; the game pauses
+while it is hidden. The minimize button in the HUD and B hide it too.
 
 Settings live in `~/.config/wayland-warheads/settings.json`, generated sounds in
 `~/.cache/wayland-warheads/`.

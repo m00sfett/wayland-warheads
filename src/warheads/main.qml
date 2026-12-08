@@ -160,7 +160,8 @@ Window {
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: win.hud.me ? win.hud.me.score + (win.hud.me.score === 1 ? " win" : " wins") : ""
+                            text: win.hud.me ? (win.hud.me.team ? "Team " + win.hud.me.team + " · " : "")
+                                  + win.hud.me.score + (win.hud.me.score === 1 ? " win" : " wins") : ""
                             color: win.inkSoft
                             font.family: uiFont; font.pixelSize: 12; font.weight: Font.DemiBold
                         }
@@ -251,6 +252,8 @@ Window {
             // center: wind, score, menu
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
+                // the minimize button hangs off the right end without moving wind and round
+                anchors.horizontalCenterOffset: view.canMinimize ? (38 + spacing) / 2 : 0
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 30
 
@@ -350,6 +353,24 @@ Window {
                         onClicked: view.toggleMenu()
                     }
                 }
+
+                Rectangle {   // minimize to the tray
+                    visible: view.canMinimize
+                    width: 38; height: 34; radius: 7
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: minMouse.containsMouse ? win.wellHover : win.well
+                    Rectangle {
+                        x: 11; y: 22; width: 16; height: 3; radius: 1.5
+                        color: win.ink
+                    }
+                    MouseArea {
+                        id: minMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: view.setMinimized(true)
+                    }
+                }
             }
 
             // right: everyone else
@@ -430,6 +451,9 @@ Window {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: bar.top
             anchors.bottomMargin: 14 - (1 - opacity) * 16
+            // shrinks to fit on short screens instead of reaching above the top edge
+            transformOrigin: Item.Bottom
+            scale: Math.min(1, (bar.y - 24) / Math.max(1, height))
             opacity: view.menuOpen ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
@@ -491,7 +515,7 @@ Window {
                                 onEntered: view.setMenuRow(row.index)
                                 onClicked: {
                                     if (row.modelData.key === "new") view.newMatch()
-                                    else if (row.modelData.key === "quit") view.quit()
+                                    else if (row.modelData.key === "quit") view.requestQuit()
                                     else if (row.modelData.key === "controls") view.openControls()
                                     else if (row.modelData.key === "players") view.openPlayers()
                                 }
@@ -509,7 +533,7 @@ Window {
                                 x: 112
                                 anchors.verticalCenter: parent.verticalCenter
                                 visible: row.modelData.nextRound && (win.hud.pending || []).indexOf(row.modelData.key) >= 0
-                                text: "next round"
+                                text: row.modelData.pendingText
                                 color: win.amber
                                 font.family: uiFont; font.pixelSize: 11; font.weight: Font.DemiBold
                                 font.letterSpacing: 1; font.capitalization: Font.AllUppercase
@@ -694,6 +718,29 @@ Window {
                                 text: prow.modelData.keys
                                 color: win.inkSoft
                                 font.family: uiFont; font.pixelSize: 12; font.weight: Font.DemiBold
+                            }
+                            Rectangle {   // team, click or T to switch
+                                x: 250
+                                visible: prow.modelData.teams
+                                width: 64; height: 30; radius: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                opacity: prow.off ? 0.35 : 1
+                                color: prow.modelData.team === "A" ? "#78beff" : "#ff8c6e"
+                                border.color: teamMouse.containsMouse ? win.ink : "transparent"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Team " + prow.modelData.team
+                                    color: win.bedrock
+                                    font.family: uiFont; font.pixelSize: 14; font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    id: teamMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: view.setPlayersRow(prow.index)
+                                    onClicked: view.toggleTeam(prow.index)
+                                }
                             }
                             Row {
                                 anchors.right: parent.right
@@ -924,13 +971,72 @@ Window {
                         text: view.menuPage === "controls"
                               ? "↑ ↓ choose   Enter add key   Backspace remove last   Esc back   Shift aims faster   Esc and 1–9 are fixed"
                               : view.menuPage === "players"
-                              ? "↑ ↓ choose   ← → Human, CPU skill or Off   Enter rename   Changes start with a new match   Esc back"
+                              ? "↑ ↓ choose   ← → Human, CPU skill or Off   T team   Enter rename   Changes start with a new match   Esc back"
                               : "↑ ↓ choose   ← → change   Enter confirm   1–9 or Tab weapons   Esc close"
                         color: win.inkSoft
                         font.family: uiFont; font.pixelSize: 12
                     }
                 }
             }
+        }
+    }
+
+    MouseArea {   // while asking, nothing behind the dialog takes clicks; a click outside keeps playing
+        z: 10
+        anchors.fill: parent
+        visible: view.askQuit
+        onClicked: view.cancelQuit()
+    }
+
+    Rectangle {   // quit? asked before the match is thrown away
+        id: quitAsk
+        z: 11      // above the nuke flash, which the pause freezes
+        visible: view.askQuit
+        anchors.centerIn: parent
+        width: 380; height: 150; radius: 12
+        color: win.bedrock
+        border.color: win.seam
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 22
+            text: "Quit Wayland Warheads?"
+            color: win.ink
+            font.family: uiFont; font.pixelSize: 20; font.weight: Font.DemiBold
+        }
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 64
+            spacing: 12
+            Repeater {
+                model: [{ label: "Keep playing", quit: false }, { label: "Quit", quit: true }]
+                delegate: Rectangle {
+                    id: qbtn
+                    required property var modelData
+                    width: 150; height: 36; radius: 7
+                    color: qbtn.modelData.quit ? (qMouse.containsMouse ? "#c8402e" : "#a8301f")
+                                               : (qMouse.containsMouse ? win.wellHover : win.well)
+                    Text {
+                        anchors.centerIn: parent
+                        text: qbtn.modelData.label
+                        color: win.ink
+                        font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
+                    }
+                    MouseArea {
+                        id: qMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: qbtn.modelData.quit ? view.quit() : view.cancelQuit()
+                    }
+                }
+            }
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 114
+            text: "Enter quits · Esc keeps playing"
+            color: win.inkSoft
+            font.family: uiFont; font.pixelSize: 12
         }
     }
 
