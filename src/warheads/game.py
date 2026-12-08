@@ -13,14 +13,13 @@ from .cpu import CpuPlayer
 from .settings import COLORS, LEVELS, clean_settings, make_lineup
 from .snow import Snow
 from .weapons import NUKE, WEAPONS
-from .world import AIM_DOWN, AIR, DEEP, S_WIND, Tank, World, generate_heights
+from .world import AIM_DOWN, AIR, DEEP, S_WIND, SNOWY, WOOD, Tank, World, generate_heights
 
 
 S_FUEL = 80.0
 S_DRIVE_SPEED = 60.0
 S_DRIVE_ACCEL = 200.0       # px/s²: full speed after 0.3 s
 S_DRIVE_BRAKE = 600.0
-SNOW_DRAG = 0.5             # share of full speed left while the tracks press snow
 TURN_ANGLE_SPEED = 40.0
 TURN_POWER_SPEED = 25.0
 WIND_STEP = 0.2 * S_WIND     # max wind change between turn cycles (2 on the HUD's 0-10 scale)
@@ -70,31 +69,13 @@ class Game(CpuPlayer, Combat):
                                    cpu=kind != "human", level=kind if kind in LEVELS else "normal", slot=slot,
                                    team=team, fuel=S_FUEL / s))
         for t in self.tanks:
-            i, pad = int(t.x), wd.half + 3
-            top = int(np.mean([wd.surface(c) for c in range(i - pad, i + pad + 1)]))
-            gap = min((abs(o.x - t.x) for o in self.tanks if o is not t), default=wd.w)
-            ramp = int(max(0, min(4 * pad, gap / 2 - pad)))    # never reaches into a neighbour's spot
-            for c in range(max(0, i - pad - ramp), min(wd.w, i + pad + ramp + 1)):
-                # level the spot and ease it into the terrain around, keeping the material layers
-                d = max(0, abs(c - i) - pad)
-                shift = round((top - wd.surface(c)) * (0.5 + 0.5 * math.cos(math.pi * d / (ramp + 1))))
-                col = wd.mat[:, c].copy()
-                if shift > 0:
-                    wd.mat[shift:, c] = col[:wd.h - shift]
-                    wd.mat[:shift, c] = DEEP
-                elif shift < 0:
-                    wd.mat[:wd.h + shift, c] = col[-shift:]
-                    wd.mat[wd.h + shift:, c] = AIR
-            t.y = top
+            self._level(t)
         self.snow = Snow(self)
         for t in self.tanks:
             t.y = wd.support(t.x, wd.h)     # on top of the fresh snow
         wd.touch()
         self.wind = r.uniform(-0.5, 0.5) * S_WIND
-        self.projectiles, self.effects, self.particles, self.timers = [], [], [], []
-        self.collapse = None
-        self.quakes = []
-        self.dodges = {}
+        self._clear_air()
         self.turn = self.cycle_first = r.randrange(n)
         self.message = ""
         self.banner, self.banner_t = "", 0.0
@@ -102,6 +83,35 @@ class Game(CpuPlayer, Combat):
         self.team_last, self.cycle_seen = {}, set()
         self.timer = 0.0
         self.start_turn()
+
+    def _level(self, t):
+        """Level the ground under tank t and ease it into the terrain around, keeping the material layers."""
+        wd = self.world
+        i, pad = int(t.x), wd.half + 3
+        top = int(np.mean([wd.surface(c) for c in range(i - pad, i + pad + 1)]))
+        gap = min((abs(o.x - t.x) for o in self.tanks if o is not t), default=wd.w)
+        ramp = int(max(0, min(4 * pad, gap / 2 - pad)))    # never reaches into a neighbour's spot
+        for c in range(max(0, i - pad - ramp), min(wd.w, i + pad + ramp + 1)):
+            d = max(0, abs(c - i) - pad)
+            shift = round((top - wd.surface(c)) * (0.5 + 0.5 * math.cos(math.pi * d / (ramp + 1))))
+            col = wd.mat[:, c].copy()
+            if shift > 0:
+                wd.mat[shift:, c] = col[:wd.h - shift]
+                wd.mat[:shift, c] = DEEP
+            elif shift < 0:
+                wd.mat[:wd.h + shift, c] = col[-shift:]
+                wd.mat[wd.h + shift:, c] = AIR
+        t.y = top
+
+    def _clear_air(self):
+        """Nothing flying, burning or crumbling: the state at the start of a round."""
+        self.projectiles, self.effects, self.particles, self.timers = [], [], [], []
+        self.collapse = None
+        self.quakes = []
+        self.dodges = {}
+
+    def snow_level(self):
+        return self.opts["snow"]
 
     def _spots(self, r):
         """Starting x of each tank in the lineup, as a fraction of the width."""
@@ -209,11 +219,11 @@ class Game(CpuPlayer, Combat):
     def drive(self, direction, dt, tank=None, dodge=False):
         """Drive the active tank in its turn, or (dodge=True) any other tank while a shot is in the air."""
         t, wd = tank or self.active, self.world
-        if (self.state != "aim" and not dodge) or t.fuel <= 0 or t.fall_from is not None or not t.alive:
+        if (self.state not in ("aim", "roam") and not dodge) or t.fuel <= 0 or t.fall_from is not None or not t.alive:
             t.vx = 0.0
             return False
-        vmax = S_DRIVE_SPEED / wd.scale
-        top = vmax * SNOW_DRAG if t.bogged else vmax
+        vmax = S_DRIVE_SPEED * t.speed / wd.scale
+        top = vmax * t.grip if t.bogged else vmax
         if direction:
             if t.vx * direction < 0:
                 t.vx = 0.0    # reversing stops first
@@ -240,11 +250,15 @@ class Game(CpuPlayer, Combat):
             reach = wd.climb + (wd.climb_run - wd.climb) * abs(t.vx) / vmax   # a run-up gets over more
             ny = self._rest(t, nx, reach)
             if not wd.body_free(nx, ny):
-                if free and self.snow.dig(*front, hull):   # snow up to the hull top never blocks
-                    snowy, ny = True, self._rest(t, nx, reach)
+                dug = free and self.snow.dig(*front, hull)    # snow up to the hull top never blocks
+                if (free and self._crush(*front, int(round(t.y)), hull)) or dug:   # nor do crates and fences
+                    snowy, ny = snowy or dug, self._rest(t, nx, reach)
                 if not wd.body_free(nx, ny):
                     t.vx = 0.0    # wall, overhang or snow above the hull in the way
                     break
+            if self._obstacle(t, nx, ny, d):
+                t.vx = 0.0
+                break
             dist = abs(nx - t.x)
             cost = dist + max(0.0, ny - t.y) * 1.5 + (dist * 0.5 if snowy else 0.0)
             t.fuel -= cost
@@ -253,11 +267,36 @@ class Game(CpuPlayer, Combat):
             if ny - t.y > wd.climb:
                 t.vx *= 0.5   # the bump ate the run-up
             t.bogged = snowy or (t.bogged and front[0] >= front[1])   # still on the same columns
-            if snowy and abs(t.vx) > vmax * SNOW_DRAG:
-                left *= vmax * SNOW_DRAG / abs(t.vx)
-                t.vx = d * vmax * SNOW_DRAG
+            if snowy and abs(t.vx) > vmax * t.grip:
+                left *= vmax * t.grip / abs(t.vx)
+                t.vx = d * vmax * t.grip
             t.x, t.y, moved = nx, ny, True
         return moved
+
+    def _crush(self, c0, c1, y0, lim):
+        """Tracks break the wood in columns c0..c1-1 between rows y0 and lim, unless it reaches higher."""
+        wd, done = self.world, False
+        y0 = max(0, y0)
+        for c in range(max(0, c0), min(wd.w, c1)):
+            col = wd.mat[:, c]
+            if (col[lim:lim + wd.th] == WOOD).any():
+                continue        # taller than the tank: a wall of wood stops it
+            hit = np.nonzero(col[y0:lim] == WOOD)[0]
+            if len(hit):
+                col[y0 + hit] = AIR
+                top = col[y0:lim + wd.th]
+                top[np.isin(top, SNOWY)] = AIR     # the snow on it goes too
+                done = True
+                for _ in range(2):
+                    self._particle(c + 0.5, y0 + hit[-1], self.rng.uniform(-12, 12) / wd.scale,
+                                   self.rng.uniform(10, 30) / wd.scale, 0.8, 0xFF9C6B3A)
+        if done:
+            wd.touch(c0, c1)
+        return done
+
+    def _obstacle(self, t, nx, ny, d):
+        """Something besides the terrain in the way of tank t at (nx, ny)? The story's props are."""
+        return False
 
     def _rest(self, t, nx, reach):
         ny = self.world.support(nx, int(round(t.y + reach)))
