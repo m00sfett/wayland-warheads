@@ -20,7 +20,8 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 ## Running
 
 ```bash
-./wayland-warheads                 # you vs. the CPU (more players under Options → Players)
+./wayland-warheads                 # you vs. the CPU (more players under Options → Players,
+                                   # the campaign under Options → Mode)
 ./wayland-warheads --demo          # CPU vs. CPU
 ./wayland-warheads --screen DP-1   # pick a screen (default: the largest one)
 ```
@@ -36,7 +37,7 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 | Space / Enter | fire |
 | Esc / O | options (pauses the game) |
 | M | mute |
-| N | new round |
+| N | new round (story: restart the chapter) |
 | S | fast-forward once only CPUs are left |
 | B | minimize to the tray |
 | Q | quit (asks first) |
@@ -74,6 +75,31 @@ into the air, tracks press it flat, and swinging the barrel wipes it off your ta
 you down; a drift higher than your tank stops you. Lower the barrel below the horizon towards where
 you drive and it works as a plow: it throws the snow above it out of the way. Lower is better, but
 on a rise the barrel can dig into the ground and stop you, so raise it a little.
+
+## Story mode
+
+Options → Mode → Story starts a campaign of six chapters on fields three to four screens wide. You
+roll in from the left and drive freely in real time, without a fuel limit, towards the flag at the
+far end. An enemy that sees you starts a fight in turns as in a battle, and it shoots first. Hills
+hide you, so you can sneak up: shoot an enemy that hasn't seen you and it is an ambush, your shot
+was the first turn. Anyone else who sees you joins the fight. It ends when the enemies in it are
+destroyed, or when you stay out of their sight for two of your turns.
+
+Each chapter has goals, shown at the top: reach the flag, push the supply truck to the depot,
+topple the radio masts, destroy every enemy. In the way are crates and fences (drive over them),
+rocks and stone walls (shoot them), barrels (push them, and they go up when shot) and a truck to
+push: keep the barrel low on it while you drive. To topple a tree or a mast, drive into it with
+the barrel tip high on it, at about 25 to 40 degrees; a felled tree bridges a gap. Mines hide under
+the snow until your plow uncovers them. Pickups: repair kit, ammo, armor plate (halves the next two
+hits), snow chains and scrap.
+
+Enemies: scouts, tanks, patrols that drive back and forth, mortars, bunkers that never move and
+the fortress at the end. Wrecks give scrap; between chapters the workshop turns it into a better
+engine, armor, fuel tank and plow blade (keys 1 – 4). You get a weapon more with every chapter.
+Options → Story level picks Easy, Medium or Hard. Progress, scrap and upgrades are saved; if your
+tank is wrecked, the chapter starts over. N restarts the chapter.
+
+## Hiding and settings
 
 Click the tray icon to hide the game and click it again to bring it back; the game pauses
 while it is hidden. The minimize button in the HUD and B hide it too.
