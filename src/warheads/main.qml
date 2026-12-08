@@ -87,6 +87,21 @@ Window {
             }
         }
 
+        Text {   // story: the current objective
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 18
+            visible: !!win.hud.objective && !view.menuOpen
+            text: "Objective · " + (win.hud.objective || "")
+            color: win.ink
+            font.family: uiFont
+            font.pixelSize: 17
+            font.weight: Font.DemiBold
+            style: Text.Outline
+            styleColor: "#a0000000"
+        }
+
+        StoryCard {}
+
         Hud { id: bar }
 
         OptionsPanel {
