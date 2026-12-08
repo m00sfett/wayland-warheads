@@ -18,6 +18,9 @@ from .world import AIM_DOWN, AIR, DEEP, S_WIND, Tank, World, generate_heights
 
 S_FUEL = 80.0
 S_DRIVE_SPEED = 60.0
+S_DRIVE_ACCEL = 200.0       # px/s²: full speed after 0.3 s
+S_DRIVE_BRAKE = 600.0
+SNOW_DRAG = 0.5             # share of full speed left while the tracks press snow
 TURN_ANGLE_SPEED = 40.0
 TURN_POWER_SPEED = 25.0
 WIND_STEP = 0.2 * S_WIND     # max wind change between turn cycles (2 on the HUD's 0-10 scale)
@@ -170,6 +173,8 @@ class Game(CpuPlayer, Combat):
         t.fuel = max(0.0, S_FUEL / self.world.scale - t.dodged)   # dodging ate into this turn
         t.dodged = 0.0
         t.shield = False
+        for o in self.tanks:
+            o.vx, o.bogged = 0.0, False     # nobody rolls on into the new turn
         self.team_last[t.team] = self.turn
         self.cycle_seen.add(id(t))
         if t.armed:
@@ -204,26 +209,59 @@ class Game(CpuPlayer, Combat):
     def drive(self, direction, dt, tank=None, dodge=False):
         """Drive the active tank in its turn, or (dodge=True) any other tank while a shot is in the air."""
         t, wd = tank or self.active, self.world
-        if (self.state != "aim" and not dodge) or t.fuel <= 0 or t.fall_from is not None or not direction \
-                or not t.alive:
+        if (self.state != "aim" and not dodge) or t.fuel <= 0 or t.fall_from is not None or not t.alive:
+            t.vx = 0.0
             return False
-        nx = min(wd.w - wd.half - 1, max(wd.half, t.x + direction * S_DRIVE_SPEED / wd.scale * dt))
-        if nx == t.x:
+        vmax = S_DRIVE_SPEED / wd.scale
+        top = vmax * SNOW_DRAG if t.bogged else vmax
+        if direction:
+            if t.vx * direction < 0:
+                t.vx = 0.0    # reversing stops first
+            t.vx = direction * min(top, abs(t.vx) + S_DRIVE_ACCEL / wd.scale * dt)
+        else:
+            t.vx = math.copysign(max(0.0, abs(t.vx) - S_DRIVE_BRAKE / wd.scale * dt), t.vx)
+        if not t.vx:
             return False
-        lim = int(round(t.y)) + wd.climb
-        ny = wd.support(nx, lim)   # highest ground within climbing reach
-        if ny < t.y - wd.climb:
-            ny = t.y          # rolls over an edge and falls from there
-        if not wd.body_free(nx, ny):
-            return False      # wall or overhang in the way
-        if self.snow.press(nx, lim):    # the tracks flatten the snow they roll onto
-            ny = max(min(ny, wd.support(nx, lim)), t.y - wd.climb)
-        cost = abs(nx - t.x) + max(0.0, ny - t.y) * 1.5
-        t.fuel -= cost
-        if dodge:
-            t.dodged += cost
-        t.x, t.y = nx, ny
-        return True
+        d, left, moved = (1 if t.vx > 0 else -1), abs(t.vx) * dt, False
+        while left > 1e-9 and t.fuel > 0:     # one pixel at a time, so no step gets skipped
+            step = min(1.0, left)
+            left -= step
+            nx = min(wd.w - wd.half - 1, max(wd.half, t.x + d * step))
+            if nx == t.x or not self.snow.plow(t, d):     # map edge, or the lowered barrel dug in
+                t.vx = 0.0
+                break
+            # the tracks only work the new ground ahead, never the ground under the hull or another tank
+            front = (int(t.x) + wd.half + 1, int(nx) + wd.half + 1) if d > 0 else \
+                    (int(nx) - wd.half, int(t.x) - wd.half)
+            free = front[0] < front[1] and not any(
+                o is not t and o.alive and abs(int(o.x) - c) <= wd.half for o in self.tanks for c in front)
+            hull = int(round(t.y)) + wd.th
+            snowy = free and self.snow.press(*front, hull)   # tracks push into snow up to the hull top
+            reach = wd.climb + (wd.climb_run - wd.climb) * abs(t.vx) / vmax   # a run-up gets over more
+            ny = self._rest(t, nx, reach)
+            if not wd.body_free(nx, ny):
+                if free and self.snow.dig(*front, hull):   # snow up to the hull top never blocks
+                    snowy, ny = True, self._rest(t, nx, reach)
+                if not wd.body_free(nx, ny):
+                    t.vx = 0.0    # wall, overhang or snow above the hull in the way
+                    break
+            dist = abs(nx - t.x)
+            cost = dist + max(0.0, ny - t.y) * 1.5 + (dist * 0.5 if snowy else 0.0)
+            t.fuel -= cost
+            if dodge:
+                t.dodged += cost
+            if ny - t.y > wd.climb:
+                t.vx *= 0.5   # the bump ate the run-up
+            t.bogged = snowy or (t.bogged and front[0] >= front[1])   # still on the same columns
+            if snowy and abs(t.vx) > vmax * SNOW_DRAG:
+                left *= vmax * SNOW_DRAG / abs(t.vx)
+                t.vx = d * vmax * SNOW_DRAG
+            t.x, t.y, moved = nx, ny, True
+        return moved
+
+    def _rest(self, t, nx, reach):
+        ny = self.world.support(nx, int(round(t.y + reach)))
+        return t.y if ny < t.y - self.world.climb else ny     # over an edge: falls from there
 
     # --- simulation --------------------------------------------------
     def update(self, dt, ctl=None, think=True):

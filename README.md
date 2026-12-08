@@ -43,6 +43,9 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 
 All keys except Esc and 1 – 9 can be changed under Options → Controls, several per action.
 
+Tanks pick up speed for a moment and roll out when you let go. A run-up gets them over higher
+steps, like the rim of a crater, than a standing start.
+
 While another tank's shot is in the air you can dodge with your drive keys, using the fuel left
 from your turn. Fuel burned dodging is missing from your next turn.
 
@@ -67,7 +70,10 @@ Players page): 2 against 1, 3 against 1 or 2 against 2, humans and CPUs mixed. T
 shells hurt teammates too, and the round goes to the last team standing.
 
 Snow (Options → Snow) falls with the game's wind and piles up as real ground: explosions throw it
-into the air, tracks press it flat, and swinging the barrel wipes it off your tank.
+into the air, tracks press it flat, and swinging the barrel wipes it off your tank. Deep snow slows
+you down; a drift higher than your tank stops you. Lower the barrel below the horizon towards where
+you drive and it works as a plow: it throws the snow above it out of the way. Lower is better, but
+on a rise the barrel can dig into the ground and stop you, so raise it a little.
 
 Click the tray icon to hide the game and click it again to bring it back; the game pauses
 while it is hidden. The minimize button in the HUD and B hide it too.
