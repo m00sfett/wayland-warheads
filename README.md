@@ -89,8 +89,10 @@ Each chapter has goals, shown at the top: reach the flag, push the supply truck 
 topple the radio masts, destroy every enemy. In the way are crates and fences (drive over them),
 rocks and stone walls (shoot them), barrels (push them, and they go up when shot) and a truck to
 push: keep the barrel low on it while you drive. To topple a tree or a mast, drive into it with
-the barrel tip high on it, at about 25 to 40 degrees; a felled tree bridges a gap. Mines hide under
-the snow until your plow uncovers them. Pickups: repair kit, ammo, armor plate (halves the next two
+the barrel tip high on it, at about 25 to 40 degrees; a felled tree bridges a gap. Holes are no trap:
+a barrel dug into a rise rides up instead of stopping you, and after a short push the tracks bite
+over a dirt wall as high as the hull. Rocks, stone walls and taller walls need a shell. Mines hide
+under the snow until your plow uncovers them. Pickups: repair kit, ammo, armor plate (halves the next two
 hits), snow chains and scrap.
 
 Enemies: scouts, tanks, patrols that drive back and forth, mortars, bunkers that never move and

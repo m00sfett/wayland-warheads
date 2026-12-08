@@ -51,6 +51,9 @@ class Tank:
     kind: str = "tank"       # tank | bunker | fortress (story enemies that never move)
     max_hp: float = 100.0
     bogged: bool = False     # the tracks pressed snow on the last pixel
+    stall: float = 0.0       # seconds the drive has pushed into a wall without moving
+    heave: bool = False      # story: stalled tracks climb a wall up to the hull height
+    lift: bool = False       # story: a barrel dug into a rise is raised, not a stop
     vy: float = 0.0
     fall_from: float | None = None
     shots: int = 0
@@ -172,6 +175,12 @@ class World:
         half, th = self.half if half is None else half, self.th if th is None else th
         x0, x1 = max(0, i - half), min(self.w, i + half + 1)
         return not self.mat[max(0, yi):max(0, yi + th), x0:x1].any()
+
+    def stone_in_body(self, x, y):
+        """Stone (rock, wall) in the hull box at (x, y): tracks climb dirt, stone only blasts away."""
+        i, yi = int(x), int(round(y))
+        x0, x1 = max(0, i - self.half), min(self.w, i + self.half + 1)
+        return bool((self.mat[max(0, yi):max(0, yi + self.th), x0:x1] == STONE).any())
 
     # --- ballistics -----------------------------------------------------
     def step(self, p, wind, dt=DT):

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 — unreleased
+## 0.5.0 — 2026-12-08
 
 - Story mode (Options → Mode): a campaign of six chapters on fields three to four screens wide. You
   drive freely in real time; an enemy that sees you starts a fight in turns, and shooting one that
@@ -15,6 +15,9 @@
   blade upgrades in the workshop between chapters. Every chapter unlocks another weapon,
   the last one two.
 - Story level Easy, Medium or Hard; progress, scrap and upgrades are saved.
+- Holes are no trap in the story: a barrel dug into a rise rides up instead of stopping the tank, and
+  after a short push the tracks bite over a dirt wall as high as the hull. Rocks, stone walls and
+  anything taller still need a shell, and the game says so.
 
 ## 0.4.0 — 2026-12-08
 

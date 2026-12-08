@@ -8,7 +8,7 @@ from warheads.settings import clean_settings, clean_story  # noqa: E402
 from warheads.snow import Snow  # noqa: E402
 from warheads.story import CHAPTERS, UPGRADE_COST, Item, Prop, Story  # noqa: E402
 from warheads.weapons import SHELL, WEAPONS  # noqa: E402
-from warheads.world import AIR, DT, SNOW, STONE, WOOD, World  # noqa: E402
+from warheads.world import AIR, DIRT, DT, SNOW, STONE, WOOD, World  # noqa: E402
 
 
 class Ctl:
@@ -364,6 +364,59 @@ class StoryTest(unittest.TestCase):
         self.assertEqual(clean_story("junk")["chapter"], 0)
         s = clean_settings({"mode": "story", "story_level": "nightmare"})
         self.assertEqual((s["mode"], s["story_level"]), ("story", "medium"))
+
+
+class DrivingTest(unittest.TestCase):
+    """A hole is no trap: a dug-in barrel rides up, and stalled tracks bite over a wall of hull height."""
+
+    def bump(self, gm, wd, x0, x1, top):
+        wd.mat[60:top, x0:x1] = DIRT       # on the flat ground at y=60
+        wd.touch()
+
+    def test_the_player_rides_over_a_rise_with_the_barrel_lifted(self):
+        gm = story()
+        self.assertTrue(gm.player.heave and gm.player.lift)
+        wd, me = flat(gm, ground=60)
+        self.bump(gm, wd, 128, 150, 67)    # at -15 degrees the muzzle lands in this rise
+        me.angle = -15
+        run(gm, 60, Ctl(1))
+        self.assertEqual(me.angle, 0)
+        self.assertGreater(me.x, 100)
+
+    def test_a_battle_barrel_dug_into_a_rise_still_stops_the_tank(self):
+        gm = story()
+        wd, me = flat(gm, ground=60)
+        me.lift = False
+        self.bump(gm, wd, 128, 150, 67)
+        me.angle = -15
+        run(gm, 60, Ctl(1))
+        self.assertEqual((me.angle, me.x), (-15, 100))
+
+    def test_a_wall_one_hull_high_is_climbed_after_a_moment(self):
+        gm = story()
+        wd, me = flat(gm, ground=60)
+        self.bump(gm, wd, 130, 140, 74)    # 14 px: too high from a standstill, lower than the hull
+        while me.x < 106:                  # the hull reaches the wall at x=108
+            gm.update(DT, Ctl(1))
+        run(gm, 6, Ctl(1))                 # at most a tenth of a second against it: still on the ground
+        self.assertEqual(me.y, 60)
+        top = 0
+        for _ in range(240):
+            gm.update(DT, Ctl(1))
+            top = max(top, me.y)
+        self.assertGreaterEqual(top, 74)
+        self.assertGreater(me.x, 140)
+
+    def test_a_wall_taller_than_the_hull_stops_you_and_says_so(self):
+        gm = story()
+        wd, me = flat(gm, ground=60)
+        self.bump(gm, wd, 130, 140, 90)    # 30 px: shoot your way out
+        said = False
+        for _ in range(240):
+            gm.update(DT, Ctl(1))
+            said = said or "blocked" in gm.banner.lower()
+        self.assertLess(me.x, 130)
+        self.assertTrue(said)
 
 
 if __name__ == "__main__":

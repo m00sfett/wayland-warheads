@@ -196,6 +196,7 @@ class Story(Game):
         me = Tank(self._player_name(), wd.half + 2, 45, COLORS[0], slot=1, fuel=S_FUEL / s)
         me.speed = 1 + 0.15 * self.up["engine"]
         me.grip = 0.5 + 0.15 * self.up["plow"]
+        me.heave = me.lift = True      # no hole is a trap: see Game.drive
         self.tanks = [me]
         me.fuel = self.fuel_full(me)
         lvl = self.level
@@ -416,6 +417,8 @@ class Story(Game):
             self.roll -= dt
             d = d or 1
         self.driving = self.drive(d, dt)
+        if me.alive and me.stall >= 1.5 and self.banner_t <= 0:     # a wall even the tracks cannot climb
+            self.banner, self.banner_t = "Blocked ahead: shoot a way through", 2.0
         for o in self.enemies:
             o.cool = max(0.0, o.cool - dt)
             if o.alive and o.span and o.fall_from is None:     # patrols drive back and forth

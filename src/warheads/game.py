@@ -20,6 +20,7 @@ S_FUEL = 80.0
 S_DRIVE_SPEED = 60.0
 S_DRIVE_ACCEL = 200.0       # px/s²: full speed after 0.3 s
 S_DRIVE_BRAKE = 600.0
+HEAVE_AFTER = 0.35           # story: seconds pushing into a wall before the tracks bite over it
 TURN_ANGLE_SPEED = 40.0
 TURN_POWER_SPEED = 25.0
 WIND_STEP = 0.2 * S_WIND     # max wind change between turn cycles (2 on the HUD's 0-10 scale)
@@ -224,15 +225,16 @@ class Game(CpuPlayer, Combat):
         """Drive the active tank in its turn, or (dodge=True) any other tank while a shot is in the air."""
         t, wd = tank or self.active, self.world
         if (self.state not in ("aim", "roam") and not dodge) or t.fuel <= 0 or t.fall_from is not None or not t.alive:
-            t.vx = 0.0
+            t.vx, t.stall = 0.0, 0.0
             return False
         vmax = S_DRIVE_SPEED * t.speed / wd.scale
         top = vmax * t.grip if t.bogged else vmax
         if direction:
             if t.vx * direction < 0:
-                t.vx = 0.0    # reversing stops first
+                t.vx, t.stall = 0.0, 0.0    # reversing stops first, and the push starts over
             t.vx = direction * min(top, abs(t.vx) + S_DRIVE_ACCEL / wd.scale * dt)
         else:
+            t.stall = 0.0
             t.vx = math.copysign(max(0.0, abs(t.vx) - S_DRIVE_BRAKE / wd.scale * dt), t.vx)
         if not t.vx:
             return False
@@ -241,9 +243,14 @@ class Game(CpuPlayer, Combat):
             step = min(1.0, left)
             left -= step
             nx = min(wd.w - wd.half - 1, max(wd.half, t.x + d * step))
-            if nx == t.x or not self.snow.plow(t, d):     # map edge, or the lowered barrel dug in
+            if nx == t.x:     # map edge
                 t.vx = 0.0
                 break
+            if not self.snow.plow(t, d):     # the lowered barrel dug into a rise
+                if not t.lift:
+                    t.vx = 0.0
+                    break
+                t.angle = 0.0 if d > 0 else 180.0    # story: the barrel rides up over it
             # the tracks only work the new ground ahead, never the ground under the hull or another tank
             front = (int(t.x) + wd.half + 1, int(nx) + wd.half + 1) if d > 0 else \
                     (int(nx) - wd.half, int(t.x) - wd.half)
@@ -252,6 +259,8 @@ class Game(CpuPlayer, Combat):
             hull = int(round(t.y)) + wd.th
             snowy = free and self.snow.press(*front, hull)   # tracks push into snow up to the hull top
             reach = wd.climb + (wd.climb_run - wd.climb) * abs(t.vx) / vmax   # a run-up gets over more
+            if t.heave and t.stall >= HEAVE_AFTER and not wd.stone_in_body(nx, t.y):
+                reach = wd.th    # stalled against dirt: the tracks bite over a wall as high as the hull
             ny = self._rest(t, nx, reach)
             if not wd.body_free(nx, ny):
                 dug = free and self.snow.dig(*front, hull)    # snow up to the hull top never blocks
@@ -259,6 +268,7 @@ class Game(CpuPlayer, Combat):
                     snowy, ny = snowy or dug, self._rest(t, nx, reach)
                 if not wd.body_free(nx, ny):
                     t.vx = 0.0    # wall, overhang or snow above the hull in the way
+                    t.stall += dt
                     break
             if self._obstacle(t, nx, ny, d):
                 t.vx = 0.0
@@ -275,6 +285,7 @@ class Game(CpuPlayer, Combat):
                 left *= vmax * t.grip / abs(t.vx)
                 t.vx = d * vmax * t.grip
             t.x, t.y, moved = nx, ny, True
+            t.stall = 0.0
         return moved
 
     def _crush(self, c0, c1, y0, lim):
