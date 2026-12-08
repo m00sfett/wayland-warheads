@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 — 2026-12-08 (beta)
+
+- CPUs no longer freeze the game for a moment when their turn starts: the search for their shot is
+  spread over the thinking pause instead of running in one frame.
+- New round (N) during a running round no longer counts as a played round, so it can't be used to
+  unlock weapons early.
+- CPUs check every shell of their shot against their own tank too, not only against teammates: the
+  outer shells of a Triple Shot and aim noise no longer land on the shooter itself.
+
 ## 0.3.0 — 2026-12-08 (beta)
 
 - Team matches: under Options → Teams choose Sides (team A starts on the left, team B on the right) or

@@ -837,5 +837,71 @@ class SecondReviewTest(unittest.TestCase):
                         self.assertTrue(gm._shot_spares_friends(me, a, p, g.WEAPONS[w]), (seed, me.name))
 
 
+class PlanningTest(unittest.TestCase):
+    def cpu_game(self, seed=3):
+        players = [{"name": "A", "kind": "normal"}, {"name": "B", "kind": "rookie"}]
+        return g.Game(1600, 800, random.Random(seed), settings={"players": players, "snow": "off"})
+
+    def test_cpu_plan_is_spread_over_several_updates(self):
+        gm = self.cpu_game()
+        self.assertIsNone(gm.cpu_plan)
+        steps = 0
+        while gm.cpu_plan is None and steps < 200:
+            gm.update(g.DT)
+            steps += 1
+        self.assertIsNotNone(gm.cpu_plan)
+        self.assertGreater(steps, 5)
+        self.assertEqual(gm.state, "aim")       # the plan arrives before the CPU fires
+
+    def test_search_restarts_when_the_side_walls_change(self):
+        gm = self.cpu_game()
+        for _ in range(5):
+            gm.update(g.DT)
+        old = gm.planner
+        gm.world.edges = "bounce"
+        gm.update(g.DT)
+        self.assertIsNot(gm.planner, old)
+        self.assertEqual(gm.plan_for[0], "bounce")
+
+    def test_updates_without_thinking_leave_the_search_alone(self):
+        gm = self.cpu_game()
+        for _ in range(100):
+            gm.update(g.DT, think=False)
+        self.assertIsNone(gm.cpu_plan)
+
+    def test_stepwise_search_matches_the_one_go_result(self):
+        gm = self.cpu_game()
+        a, b = gm.tanks
+        self.assertEqual(g.run(g.aim_steps(gm.world, a, b, gm.wind, gm.tanks)),
+                         g.best_shot(gm.world, a, b, gm.wind, gm.tanks))
+
+    def test_skipped_round_gives_no_unlock_step(self):
+        gm = self.cpu_game()
+        gm.new_round(advance=False)
+        gm.new_round(advance=False)
+        self.assertEqual(gm.round_no, 1)
+        gm.score_round_and_restart()
+        self.assertEqual(gm.round_no, 2)
+
+    def test_shot_onto_own_hull_is_unsafe_without_teammates(self):
+        gm = self.cpu_game()
+        me = gm.tanks[0]
+        gm.wind = 0.0
+        self.assertFalse(gm._shot_spares_friends(me, 90, 20, g.WEAPONS[g.SHELL]))
+
+    def test_outer_volley_shells_miss_the_shooter(self):
+        gm = self.cpu_game(seed=1)
+        a, b = gm.tanks
+        b.x = a.x + 50 / gm.world.scale        # target right next to the shooter
+        b.y = gm.world.support(b.x, gm.world.h)
+        w = g.WEAPONS[g.TRIPLE]
+        ang, p, miss = g.best_shot(gm.world, a, b, gm.wind, gm.tanks, w)
+        self.assertLess(miss, 1e5)              # a safe volley exists here
+        for o in (-w.spread, w.spread):
+            imp = gm.world.fly(gm.world.launch(a, ang, p, w, spread=o), gm.wind, gm.tanks)
+            if imp is not None:
+                self.assertGreaterEqual(abs(imp[0] - a.x), g.keep_off(gm.world, w))
+
+
 if __name__ == "__main__":
     unittest.main()
