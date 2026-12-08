@@ -1,39 +1,87 @@
-"""Qt-free game logic: terrain, tanks, ballistics, CPU aiming.
+"""Qt-free game logic: bitmap terrain, tanks, ballistics, weapons, CPU aiming.
 
-Coordinates are game pixels with y pointing UP (0 = bottom edge of the strip).
+Coordinates are game pixels with y pointing UP (row 0 = bottom of the world).
+One game pixel is `scale` screen pixels (the pixel level), so all tuning below is
+given in screen pixels and converted per world.
 """
 import math
 import random
 from dataclasses import dataclass, field
 
-H = 150            # strip height in game pixels
-G = 120.0          # gravity, px/s^2
+import numpy as np
+
 DT = 1 / 60
-V_PER_POWER = 4.2  # power 100 -> 420 px/s, enough to cross a 1536 px wide strip
-FUEL = 40.0        # px of driving per turn
+AIR, DIRT, GRASS, DEEP, SCORCH = 0, 1, 2, 3, 4
+
+# --- tuning in screen pixels (same feel at every pixel level) --------------
+S_GRAVITY = 240.0
+S_V_PER_POWER = 8.4      # power 100 -> 840 px/s: crosses a 3000 px screen, apex ~1470 px
+S_WIND = 40.0            # max |wind| acceleration
+S_FUEL = 80.0
+S_DRIVE_SPEED = 60.0
+S_TANK_W, S_TANK_H, S_BARREL = 44, 20, 30
+S_FALL_SAFE = 12.0
+FALL_DMG_PER_S = 0.75    # damage per screen px fallen beyond the safe height
+CLIMB = {1: 6, 2: 4, 3: 2}   # max step a tank climbs, in game px per pixel level
 TURN_ANGLE_SPEED = 40.0
 TURN_POWER_SPEED = 25.0
-TANK_HALF = 7      # tank is 2*TANK_HALF+1 px wide
-TANK_H = 7         # tank height in px
-PIVOT = 5.5        # barrel pivot height above the tank's base
-BARREL = 8         # barrel length
+MAX_PARTICLES = 1800
+
+DEFAULTS = {"difficulty": "normal", "terrain": "hills", "pixel": 1, "unlock": "rounds",
+            "edges": "vanish", "ghost": True, "effects": "full", "volume": 70, "mute": False}
+CHOICES = {"difficulty": ["rookie", "normal", "hard", "veteran", "ace"],
+           "terrain": ["flat", "hills", "mountains", "insane"],
+           "pixel": [1, 2, 3],
+           "unlock": ["rounds", "wins", "all"],
+           "edges": ["vanish", "bounce", "wrap"],
+           "ghost": [True, False],
+           "effects": ["full", "reduced"],
+           "mute": [False, True]}
+
+# aim noise: (start, decay per shot, floor); angle sd = 3.5*s deg, power sd = 6*s
+AIM = {"rookie": (1.8, 0.92, 0.75), "normal": (1.0, 0.72, 0.22), "hard": (0.5, 0.72, 0.1),
+       "veteran": (0.3, 0.6, 0.07), "ace": (0.17, 0.55, 0.05)}
+
+
+def clean_settings(raw):
+    """Validate settings from an untrusted source (config file); unknown keys are dropped."""
+    out = dict(DEFAULTS)
+    if not isinstance(raw, dict):
+        return out
+    for k, v in raw.items():
+        if k == "volume":
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[k] = int(min(100, max(0, v)))
+        elif k in CHOICES and v in CHOICES[k] and type(v) is type(CHOICES[k][0]):
+            out[k] = v
+    return out
 
 
 @dataclass(frozen=True)
 class Weapon:
     name: str
-    radius: float
+    radius: float            # screen px
     damage: float
     count: int = 1
-    spread: float = 0.0   # degrees between sub-shells
-    ammo: int = -1        # -1 = unlimited
+    spread: float = 0.0      # degrees between sub-shells
+    ammo: int = -1           # per round, -1 = unlimited
+    unlock: int = 1          # round from which it is available
+    kind: str = "shell"      # shell | mini | quake | nuke
+    quake: tuple = ()        # (width or 0 = whole field, depth, drop), screen px
+    shake: float = 2.0       # screen px
 
 
 WEAPONS = (
-    Weapon("Shell", 8, 45),
-    Weapon("Big Bertha", 14, 60, ammo=2),
-    Weapon("Triple Shot", 6, 28, count=3, spread=5, ammo=3),
+    Weapon("Mini Shell", 9, 20, kind="mini", shake=1),
+    Weapon("Shell", 16, 45),
+    Weapon("Triple Shot", 12, 28, count=3, spread=5, ammo=3),
+    Weapon("Big Bertha", 28, 60, ammo=2, unlock=2, shake=5),
+    Weapon("Quake S", 10, 8, ammo=2, unlock=2, kind="quake", quake=(300, 140, 45), shake=6),
+    Weapon("Quake M", 12, 8, ammo=1, unlock=4, kind="quake", quake=(700, 200, 70), shake=9),
+    Weapon("Quake L", 14, 8, ammo=1, unlock=6, kind="quake", quake=(0, 260, 95), shake=12),
+    Weapon("Nuke", 190, 115, ammo=1, unlock=6, kind="nuke", shake=16),
 )
+NUKE_LEN = 4.5
 
 
 @dataclass
@@ -46,20 +94,18 @@ class Tank:
     y: float = 0.0
     hp: float = 100.0
     power: float = 60.0
-    fuel: float = FUEL
-    weapon: int = 0
+    fuel: float = 0.0
+    weapon: int = 1
     vy: float = 0.0
     fall_from: float | None = None
     shots: int = 0
     ammo: list = field(default_factory=lambda: [w.ammo for w in WEAPONS])
+    ghosts: list = field(default_factory=list)   # trails of the last volley
+    smoke_t: float = 0.0
 
     @property
     def alive(self):
         return self.hp > 0
-
-    def muzzle(self):
-        a = math.radians(self.angle)
-        return self.x + BARREL * math.cos(a), self.y + PIVOT + BARREL * math.sin(a)
 
 
 @dataclass
@@ -82,95 +128,250 @@ class Particle:
     vy: float
     life: float
     color: int
+    kind: str = "debris"     # debris | spark | smoke | ash | dust | text
+    size: float = 1.0        # game px (debris) or screen px (smoke)
     text: str = ""
+    age: float = 0.0
 
 
 @dataclass
-class Explosion:
+class Effect:
+    kind: str                # blast | muzzle | nuke | shock | quake
     x: float
     y: float
-    r: float
+    r: float                 # game px
+    dur: float
     t: float = 0.0
-    dur: float = 0.45
+    shake: float = 0.0       # screen px peak
+    blocking: bool = True
 
 
-def generate_terrain(w, rng):
-    waves = [(rng.uniform(14, 22), rng.uniform(1, 2.2), rng.uniform(0, 6.3)),
-             (rng.uniform(6, 11), rng.uniform(3, 5.5), rng.uniform(0, 6.3)),
-             (rng.uniform(2, 4), rng.uniform(9, 14), rng.uniform(0, 6.3))]
-    base = rng.uniform(32, 42)
-    hs = []
-    for x in range(w):
-        h = base + sum(a * math.sin(2 * math.pi * f * x / w + p) for a, f, p in waves)
-        hs.append(min(85.0, max(8.0, h)))
-    return hs
+def generate_heights(w, h, terrain, rng):
+    """Surface height per column in game px."""
+    x = np.arange(w) / w
+    if terrain == "flat":
+        base, amps, top = 0.06, (0.012, 0.006, 0.002), 0.12
+    elif terrain == "mountains":
+        base, amps, top = 0.09, (0.07, 0.04, 0.012), 0.25
+    elif terrain == "insane":
+        base, amps, top = 0.1, (0.13, 0.07, 0.02), 0.45
+    else:
+        base, amps, top = 0.06, (0.022, 0.011, 0.004), 0.12
+    freqs = ((1, 2.2), (3, 5.5), (9, 14))
+    hs = np.full(w, base * h)
+    for a, (f0, f1) in zip(amps, freqs):
+        hs += rng.uniform(0.6, 1) * a * h * np.sin(2 * math.pi * rng.uniform(f0, f1) * x + rng.uniform(0, 6.3))
+    if terrain == "insane":   # plateaus with sheer walls
+        step = max(4, int(h * 0.035))
+        hs = 0.7 * np.round(hs / step) * step + 0.3 * hs     # sheer walls, but not flat tops
+        for _ in range(rng.randint(3, 6)):
+            c, half = rng.uniform(0.15, 0.85) * w, rng.uniform(0.01, 0.04) * w
+            spike = np.clip(1 - np.abs(np.arange(w) - c) / half, 0, 1)
+            hs += np.sign(spike) * (0.8 + 0.2 * spike) * rng.uniform(0.08, 0.2) * h
+    return np.clip(hs, 0.02 * h, top * h)
 
 
-def ground_under(heights, x):
-    i = int(x)
-    return max(heights[max(0, i - TANK_HALF + 1):i + TANK_HALF])
+class World:
+    """The terrain bitmap plus the physics that depend on the pixel level."""
+
+    def __init__(self, w, h, scale=1, edges="vanish"):
+        self.w, self.h, self.scale, self.edges = w, h, scale, edges
+        self.mat = np.zeros((h, w), np.uint8)
+        s = scale
+        self.g = S_GRAVITY / s
+        self.v_per_power = S_V_PER_POWER / s
+        self.half = max(3, round(S_TANK_W / 2 / s))
+        self.th = max(3, round(S_TANK_H / s))
+        self.barrel = max(4, round(S_BARREL / s))
+        self.pivot = self.th * 0.72
+        self.climb = CLIMB.get(s, 2)
+        self.version = 0
+        self.dirty = None    # (x0, x1) columns changed since the last render, or None
+
+    def touch(self, x0=0, x1=None):
+        x1 = self.w if x1 is None else x1
+        x0, x1 = max(0, int(x0)), min(self.w, int(x1))
+        self.version += 1
+        if self.dirty is None:
+            self.dirty = (x0, x1)
+        else:
+            self.dirty = (min(self.dirty[0], x0), max(self.dirty[1], x1))
+
+    def fill(self, heights):
+        rows = np.arange(self.h)[:, None]
+        hs = np.asarray(heights)[None, :]
+        depth = hs - 1 - rows
+        grass = max(2, round(5 / self.scale))
+        self.mat[:] = AIR
+        self.mat[depth >= 0] = DIRT
+        self.mat[depth >= round(36 / self.scale)] = DEEP
+        self.mat[(depth >= 0) & (depth < grass)] = GRASS
+        self.touch()
+
+    def solid(self, x, y):
+        if y < 0:
+            return True
+        xi, yi = int(x), int(y)
+        return 0 <= xi < self.w and yi < self.h and self.mat[yi, xi] != AIR
+
+    def surface(self, x):
+        """Height of the topmost solid pixel + 1 in column x."""
+        col = np.nonzero(self.mat[:, int(min(self.w - 1, max(0, x)))])[0]
+        return int(col[-1]) + 1 if len(col) else 0
+
+    def support(self, x, lim):
+        """Resting height under a tank at x, looking only at rows below `lim`."""
+        lim = int(min(self.h, max(0, lim)))
+        i = int(x)
+        x0, x1 = max(0, i - self.half), min(self.w, i + self.half + 1)
+        rows = np.nonzero(self.mat[:lim, x0:x1].any(axis=1))[0]
+        return int(rows[-1]) + 1 if len(rows) else 0
+
+    def body_free(self, x, y):
+        i, yi = int(x), int(round(y))
+        x0, x1 = max(0, i - self.half), min(self.w, i + self.half + 1)
+        return not self.mat[max(0, yi):max(0, yi + self.th), x0:x1].any()
+
+    # --- ballistics -----------------------------------------------------
+    def step(self, p, wind, dt=DT):
+        p.vx += wind / self.scale * dt
+        p.vy -= self.g * dt
+        p.x += p.vx * dt
+        p.y += p.vy * dt
+        p.age += dt
+        if self.edges == "wrap":
+            p.x %= self.w
+        elif self.edges == "bounce" and not 0 <= p.x < self.w:
+            p.x = -p.x if p.x < 0 else 2 * self.w - p.x - 0.01
+            p.vx = -p.vx * 0.85
+
+    def collide(self, p, tanks):
+        """Return 'out', 'ground', a Tank, or None."""
+        if not 0 <= p.x < self.w:
+            return "out"
+        for t in tanks:
+            if t.alive and (t is not p.owner or p.age > 0.25) \
+                    and abs(p.x - t.x) <= self.half + 0.5 and t.y <= p.y <= t.y + self.th:
+                return t
+        if self.solid(p.x, p.y):
+            return "ground"
+        return None
+
+    def muzzle(self, tank, angle=None):
+        a = math.radians(tank.angle if angle is None else angle)
+        return tank.x + self.barrel * math.cos(a), tank.y + self.pivot + self.barrel * math.sin(a)
+
+    def launch(self, tank, angle=None, power=None, weapon=WEAPONS[1], spread=0.0):
+        a = (tank.angle if angle is None else angle) + spread
+        v = (tank.power if power is None else power) * self.v_per_power
+        mx, my = self.muzzle(tank, a)
+        r = math.radians(a)
+        return Projectile(mx, my, v * math.cos(r), v * math.sin(r), weapon, tank)
+
+    def fly(self, proj, wind, tanks, max_steps=1500):
+        """Simulate to impact; returns (x, y) or None when it leaves sideways."""
+        for _ in range(max_steps):
+            self.step(proj, wind)
+            hit = self.collide(proj, tanks)
+            if hit == "out":
+                return None
+            if hit is not None:
+                return proj.x, proj.y
+        return None
+
+    # --- terrain changes ------------------------------------------------
+    def crater(self, cx, cy, r, scorch=0.0):
+        x0, x1 = max(0, int(cx - r - 1)), min(self.w, int(cx + r + 2))
+        y0, y1 = max(0, int(cy - r - 1)), min(self.h, int(cy + r + 2))
+        if x0 >= x1 or y0 >= y1:
+            return
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        d2 = (xx - cx) ** 2 + (yy - cy) ** 2
+        sub = self.mat[y0:y1, x0:x1]
+        if scorch:
+            rs = r * (1 + scorch)
+            ys0, ys1 = max(0, int(cy - rs - 1)), min(self.h, int(cy + rs + 2))
+            xs0, xs1 = max(0, int(cx - rs - 1)), min(self.w, int(cx + rs + 2))
+            yy2, xx2 = np.mgrid[ys0:ys1, xs0:xs1]
+            ring = self.mat[ys0:ys1, xs0:xs1]
+            ring[((xx2 - cx) ** 2 + (yy2 - cy) ** 2 <= rs * rs) & (ring != AIR)] = SCORCH
+            x0, x1 = min(x0, xs0), max(x1, xs1)
+        sub[d2 <= r * r] = AIR
+        self.touch(x0, x1)
+
+    def shatter(self, x0, x1, depth, drop, rng):
+        """Quake: knock out about `drop` rows (game px) per chunk of columns from the top `depth`
+        rows, and crack the ground. Chunks sink by different amounts, so the ground turns jagged."""
+        x0, x1 = max(0, int(x0)), min(self.w, int(x1))
+        if x0 >= x1:
+            return
+        nprng = np.random.default_rng(rng.randrange(1 << 30))
+        chunk = max(2, round(10 / self.scale))
+        phase = rng.uniform(0, 6.3)
+        for c0 in range(x0, x1, chunk):
+            c1 = min(x1, c0 + chunk)
+            top = max(self.surface(c) for c in range(c0, c1))
+            lo = max(0, int(top - depth))
+            wob = (0.8 + 0.2 * math.sin(c0 / max(4, 50 / self.scale) + phase)) * nprng.uniform(0.8, 1.2)
+            k = min(top - lo, int(drop * wob))
+            if k > 0:
+                self.mat[nprng.choice(np.arange(lo, top), k, replace=False), c0:c1] = AIR
+        # vertical fissures
+        for c in range(x0, x1, max(6, int(48 / self.scale))):
+            x, y = c + rng.uniform(-4, 4), self.surface(c)
+            for _ in range(int(depth * 1.1)):
+                xi = int(x)
+                if 0 <= xi < self.w and 0 <= int(y) < self.h:
+                    self.mat[int(y), xi] = AIR
+                    if xi + 1 < self.w and self.scale == 1:
+                        self.mat[int(y), xi + 1] = AIR
+                x += rng.choice((-1, 0, 0, 1))
+                y -= 1
+        self.touch(x0, x1)
+
+    def settle(self, x0, x1, tanks, passes=2):
+        """Let loose material in columns x0..x1 fall; tanks block it. Returns True if anything moved."""
+        x0, x1 = max(0, int(x0)), min(self.w, int(x1))
+        filled = np.nonzero(self.mat[:, x0:x1].any(axis=1))[0]
+        if not len(filled):
+            return False
+        sub = self.mat[:int(filled[-1]) + 2, x0:x1]    # nothing above the highest pixel can fall
+        block = np.zeros(sub.shape, bool)
+        for t in tanks:
+            tx0, tx1 = max(x0, int(t.x) - self.half), min(x1, int(t.x) + self.half + 1)
+            if tx0 < tx1:
+                block[max(0, int(t.y)):max(0, int(t.y) + self.th), tx0 - x0:tx1 - x0] = True
+        moved = False
+        for k in range(passes):
+            for off in (0, 1):
+                lo, hi = sub[off:-1:2], sub[off + 1::2]
+                n = min(len(lo), len(hi))
+                lo, hi = lo[:n], hi[:n]
+                fall = (lo == AIR) & (hi != AIR) & ~block[off:-1:2][:n]
+                if fall.any():
+                    moved = True
+                    lo[fall] = hi[fall]
+                    hi[fall] = AIR
+        if moved:
+            self.touch(x0, x1)
+        return moved
 
 
-def step(p, wind, dt=DT):
-    p.vx += wind * dt
-    p.vy -= G * dt
-    p.x += p.vx * dt
-    p.y += p.vy * dt
-    p.age += dt
+def best_shot(world, shooter, target, wind, tanks, weapon=WEAPONS[1]):
+    """Grid search + refinement. Returns (angle, power, miss_distance in game px)."""
+    if weapon.kind == "quake" and not weapon.quake[0]:
+        keep_off = 0     # the big quake hits everyone anyway
+    elif weapon.kind == "quake":
+        keep_off = weapon.quake[0] / 2 / world.scale
+    else:
+        keep_off = weapon.radius / world.scale + world.half + 2
 
-
-def collide(p, heights, tanks):
-    """Return 'out', 'ground', a Tank, or None."""
-    if p.x < 0 or p.x >= len(heights):
-        return "out"
-    for t in tanks:
-        if t.alive and (t is not p.owner or p.age > 0.25) \
-                and abs(p.x - t.x) <= TANK_HALF + 0.5 and t.y <= p.y <= t.y + TANK_H:
-            return t
-    if p.y <= heights[int(p.x)]:
-        return "ground"
-    return None
-
-
-def launch(tank, angle=None, power=None, weapon=WEAPONS[0], spread=0.0):
-    a = math.radians((tank.angle if angle is None else angle) + spread)
-    v = (tank.power if power is None else power) * V_PER_POWER
-    mx, my = tank.x + BARREL * math.cos(a), tank.y + PIVOT + BARREL * math.sin(a)
-    return Projectile(mx, my, v * math.cos(a), v * math.sin(a), weapon, tank)
-
-
-def fly(proj, wind, heights, tanks, max_steps=1500):
-    """Simulate to impact; returns (x, y) or None when it leaves sideways."""
-    for _ in range(max_steps):
-        step(proj, wind)
-        hit = collide(proj, heights, tanks)
-        if hit == "out":
-            return None
-        if hit is not None:
-            return proj.x, proj.y
-    return None
-
-
-def crater(heights, cx, cy, r):
-    for x in range(max(0, int(cx - r)), min(len(heights), int(cx + r) + 1)):
-        dx = x - cx
-        if abs(dx) > r:
-            continue
-        dy = math.sqrt(r * r - dx * dx)
-        bottom, top = cy - dy, cy + dy
-        if heights[x] > bottom:
-            # material above the hole collapses down into it
-            heights[x] = max(0.0, heights[x] - (min(heights[x], top) - bottom))
-
-
-def best_shot(shooter, target, wind, heights, tanks, weapon=WEAPONS[0]):
-    """Grid search + refinement. Returns (angle, power, miss_distance)."""
     def score(a, p):
-        imp = fly(launch(shooter, a, p, weapon), wind, heights, tanks)
+        imp = world.fly(world.launch(shooter, a, p, weapon), wind, tanks)
         if imp is None:
             return 1e9
         d = abs(imp[0] - target.x) + 0.3 * abs(imp[1] - target.y)
-        if abs(imp[0] - shooter.x) < weapon.radius + TANK_HALF + 2:
+        if abs(imp[0] - shooter.x) < keep_off:
             d += 1e6  # never blow yourself up
         return d
 
@@ -187,34 +388,56 @@ def best_shot(shooter, target, wind, heights, tanks, weapon=WEAPONS[0]):
 
 
 class Game:
-    def __init__(self, width, rng=None, demo=False, hard=False):
-        self.w = width
+    def __init__(self, width, height, rng=None, demo=False, settings=None):
+        """width/height: playfield size in screen px."""
+        self.sw, self.sh = width, height
         self.rng = rng or random.Random()
         self.demo = demo
-        self.hard = hard
+        self.opts = clean_settings(settings or {})
         self.score = [0, 0]
+        self.round_no = 0
+        self.events = []     # (name, value) sound cues for the frontend, drained by it
         self.new_round()
 
     # --- setup -------------------------------------------------------
+    def new_match(self):
+        self.score = [0, 0]
+        self.round_no = 0
+        self.new_round()
+
     def new_round(self):
         r = self.rng
-        self.heights = generate_terrain(self.w, r)
-        xs = [r.uniform(0.06, 0.3) * self.w, r.uniform(0.7, 0.94) * self.w]
-        self.tanks = [Tank("YOU" if not self.demo else "CPU 1", xs[0], 45, 0xFF5CE65C, cpu=self.demo),
-                      Tank("CPU" if not self.demo else "CPU 2", xs[1], 135, 0xFFF05050, cpu=True)]
+        s = self.opts["pixel"]
+        self.round_no += 1
+        self.round_opts = {"terrain": self.opts["terrain"], "pixel": s}
+        self.world = wd = World(self.sw // s, self.sh // s, s, self.opts["edges"])
+        wd.fill(generate_heights(wd.w, wd.h, self.opts["terrain"], r))
+        xs = [r.uniform(0.06, 0.3) * wd.w, r.uniform(0.7, 0.94) * wd.w]
+        names = ("CPU 1", "CPU 2") if self.demo else ("YOU", "CPU")
+        self.tanks = [Tank(names[0], xs[0], 45, 0xFF5CE65C, cpu=self.demo),
+                      Tank(names[1], xs[1], 135, 0xFFF05050, cpu=True)]
         for t in self.tanks:
-            i = int(t.x)
-            pad = TANK_HALF + 3
-            flat = sum(self.heights[i - pad:i + pad + 1]) / (2 * pad + 1)
-            for x in range(i - pad, i + pad + 1):
-                self.heights[x] = flat
-            t.y = flat
-        self.terrain_version = getattr(self, "terrain_version", 0) + 1
-        self.wind = r.uniform(-20, 20)
-        self.projectiles, self.explosions, self.particles = [], [], []
+            i, pad = int(t.x), wd.half + 3
+            top = int(np.mean([wd.surface(c) for c in range(i - pad, i + pad + 1)]))
+            sub = wd.mat[:, i - pad:i + pad + 1]
+            for c in range(sub.shape[1]):   # level the spot, keep the material layers
+                col = sub[:, c].copy()
+                s0 = wd.surface(i - pad + c)
+                shift = top - s0
+                sub[:, c] = AIR
+                if shift >= 0:
+                    sub[shift:, c] = col[:wd.h - shift]
+                    sub[:shift, c] = DEEP
+                else:
+                    sub[:wd.h + shift, c] = col[-shift:]
+            t.y = top
+        wd.touch()
+        self.wind = r.uniform(-0.5, 0.5) * S_WIND
+        self.projectiles, self.effects, self.particles, self.timers = [], [], [], []
+        self.collapse = None
         self.turn = r.randrange(2)
         self.message = ""
-        self.round_over = False
+        self.winner = None
         self.timer = 0.0
         self.start_turn()
 
@@ -226,11 +449,22 @@ class Game:
     def other(self):
         return self.tanks[1 - self.turn]
 
+    def unlocked(self, tank, i):
+        w, mode = WEAPONS[i], self.opts["unlock"]
+        if mode == "all":
+            return True
+        if mode == "wins":
+            return self.score[self.tanks.index(tank)] >= w.unlock // 2
+        return self.round_no >= w.unlock
+
+    def usable(self, tank, i):
+        return 0 <= i < len(WEAPONS) and tank.ammo[i] != 0 and self.unlocked(tank, i)
+
     def start_turn(self):
         t = self.active
-        t.fuel = FUEL
-        if t.weapon and t.ammo[t.weapon] == 0:
-            t.weapon = 0
+        t.fuel = S_FUEL / self.world.scale
+        if not self.usable(t, t.weapon):
+            t.weapon = 1
         self.state = "aim"
         self.cpu_plan = None
         self.timer = 0.7
@@ -238,15 +472,29 @@ class Game:
             self.cpu_plan = self.plan_cpu_shot(t, self.other)
 
     def plan_cpu_shot(self, me, enemy):
-        r = self.rng
-        weapon = 0
-        if me.ammo[1] and enemy.hp > 40 and r.random() < 0.35:
-            weapon = 1
-        elif me.ammo[2] and r.random() < 0.25:
-            weapon = 2
-        a, p, _ = best_shot(me, enemy, self.wind, self.heights, self.tanks, WEAPONS[weapon])
-        # aim gets better with every shot this round
-        s = max(0.08 if self.hard else 0.22, (0.5 if self.hard else 1.0) * 0.72 ** me.shots)
+        r, level = self.rng, self.opts["difficulty"]
+        smart = level in ("veteran", "ace")
+        lead = me.hp - enemy.hp
+        dist = abs(me.x - enemy.x) * self.world.scale
+        options = []
+        # the nuke only once it has ranged in, so it can't erase you on its first turn
+        if self.usable(me, 7) and me.shots >= 1 and dist > 520 and r.random() < (0.4 if smart else 0.25):
+            options.append(7)
+        if self.usable(me, 6) and lead > 25 and r.random() < 0.5:
+            options.append(6)
+        if smart and me.shots >= 1 and r.random() < 0.5:
+            options.append(0)
+        for i in (5, 4):
+            if self.usable(me, i) and lead > 10 and dist > WEAPONS[i].quake[0] * 0.75 and r.random() < 0.3:
+                options.append(i)
+        if self.usable(me, 3) and enemy.hp > 40 and r.random() < 0.35:
+            options.append(3)
+        if self.usable(me, 2) and r.random() < 0.2:
+            options.append(2)
+        weapon = options[0] if options else 1
+        a, p, _ = best_shot(self.world, me, enemy, self.wind, self.tanks, WEAPONS[weapon])
+        start, decay, floor = AIM.get(level, AIM["normal"])
+        s = max(floor, start * decay ** me.shots)
         a = min(175, max(5, a + r.gauss(0, 3.5 * s)))
         p = min(100, max(10, p + r.gauss(0, 6 * s)))
         return a, p, weapon
@@ -254,8 +502,16 @@ class Game:
     # --- player actions ---------------------------------------------
     def select_weapon(self, i):
         t = self.active
-        if self.state == "aim" and not t.cpu and 0 <= i < len(WEAPONS) and t.ammo[i] != 0:
+        if self.state == "aim" and not t.cpu and self.usable(t, i):
             t.weapon = i
+
+    def cycle_weapon(self, step=1):
+        t = self.active
+        for k in range(1, len(WEAPONS) + 1):
+            i = (t.weapon + step * k) % len(WEAPONS)
+            if self.usable(t, i):
+                self.select_weapon(i)
+                return
 
     def fire(self):
         if self.state != "aim":
@@ -264,30 +520,40 @@ class Game:
         w = WEAPONS[t.weapon]
         if t.ammo[t.weapon] > 0:
             t.ammo[t.weapon] -= 1
-        offs = [(k - (w.count - 1) / 2) * w.spread for k in range(w.count)]
-        self.projectiles = [launch(t, weapon=w, spread=o) for o in offs]
         t.shots += 1
+        t.ghosts = []
+        offs = [(i - (w.count - 1) / 2) * w.spread for i in range(w.count)]
+        self.projectiles = [self.world.launch(t, weapon=w, spread=o) for o in offs]
+        mx, my = self.world.muzzle(t)
+        self.effects.append(Effect("muzzle", mx, my, 4 / self.world.scale, 0.14, blocking=False))
+        for _ in range(8):
+            self._particle(mx, my, self.rng.uniform(-12, 12), self.rng.uniform(4, 22), 1.2,
+                           0xFF9A9A9A, "smoke", self.rng.uniform(4, 9))
+        self.events.append(("fire", w.kind))
         self.state = "flying"
 
     def drive(self, direction, dt):
-        t = self.active
-        if self.state != "aim" or t.fuel <= 0 or t.vy:
-            return
-        d = direction * 30 * dt
-        nx = min(self.w - TANK_HALF - 1, max(TANK_HALF, t.x + d))
-        g0, g1 = ground_under(self.heights, t.x), ground_under(self.heights, nx)
-        if g1 - g0 > 3 * abs(d) + 0.5:
-            return  # too steep
-        t.fuel -= abs(nx - t.x)
-        t.x = nx
-        if g1 > t.y:
-            t.y = g1
+        t, wd = self.active, self.world
+        if self.state != "aim" or t.fuel <= 0 or t.fall_from is not None or not direction:
+            return False
+        nx = min(wd.w - wd.half - 1, max(wd.half, t.x + direction * S_DRIVE_SPEED / wd.scale * dt))
+        if nx == t.x:
+            return False
+        ny = wd.support(nx, int(round(t.y)) + wd.climb)   # highest ground within climbing reach
+        if ny < t.y - wd.climb:
+            ny = t.y          # rolls over an edge and falls from there
+        if not wd.body_free(nx, ny):
+            return False      # wall or overhang in the way
+        t.fuel -= abs(nx - t.x) + max(0.0, ny - t.y) * 1.5
+        t.x, t.y = nx, ny
+        return True
 
     # --- simulation --------------------------------------------------
     def update(self, dt, ctl=None):
-        """ctl: object with bool attrs left,right,up,down,fast,drive_left,drive_right."""
+        """ctl: object with attrs left,right,up,down,fast (bool) and drive (-1, 0, 1)."""
         self.timer -= dt
         t = self.active
+        self.driving = False
         if self.state == "aim":
             if t.cpu:
                 self._cpu_aim(t, dt)
@@ -295,33 +561,96 @@ class Game:
                 k = 3 if ctl.fast else 1
                 t.angle = min(180, max(0, t.angle + (ctl.left - ctl.right) * TURN_ANGLE_SPEED * k * dt))
                 t.power = min(100, max(5, t.power + (ctl.up - ctl.down) * TURN_POWER_SPEED * k * dt))
-                if ctl.drive_left != ctl.drive_right:
-                    self.drive(-1 if ctl.drive_left else 1, dt)
-        for p in list(self.projectiles):
-            step(p, self.wind, dt)
-            p.trail.append((p.x, p.y))
-            del p.trail[:-40]
-            hit = collide(p, self.heights, self.tanks)
-            if hit is not None:
-                self.projectiles.remove(p)
-                if hit != "out":
-                    self.explode(p.x, p.y, p.weapon, hit if isinstance(hit, Tank) else None)
-        for e in list(self.explosions):
+                self.driving = self.drive(getattr(ctl, "drive", 0), dt)
+        for tm in list(self.timers):
+            tm[0] -= dt
+            if tm[0] <= 0:
+                self.timers.remove(tm)
+                tm[1]()
+        self._fly(dt)
+        for e in list(self.effects):
             e.t += dt
             if e.t >= e.dur:
-                self.explosions.remove(e)
-        for q in list(self.particles):
-            q.life -= dt
-            q.vy -= (20 if q.text else G) * dt
-            q.x += q.vx * dt
-            q.y += q.vy * dt
-            if q.life <= 0 or (not q.text and 0 <= q.x < self.w and q.y < self.heights[int(q.x)]):
-                self.particles.remove(q)
+                self.effects.remove(e)
+        self._particles(dt)
+        self._collapse()
         settled = self._fall(dt)
-        if self.state == "flying" and not self.projectiles and not self.explosions and settled:
+        busy = self.projectiles or self.timers or self.collapse or any(e.blocking for e in self.effects)
+        if self.state == "flying" and not busy and settled:
             self._end_turn()
         elif self.state == "over" and self.timer <= 0:
             self.score_round_and_restart()
+
+    def _fly(self, dt):
+        wd = self.world
+        for p in list(self.projectiles):
+            wd.step(p, self.wind, dt)
+            if not p.trail or abs(p.trail[-1][0] - p.x) + abs(p.trail[-1][1] - p.y) > 1.5:
+                p.trail.append((p.x, p.y))
+            if p.weapon.kind == "nuke" or p.weapon.radius >= 28:
+                if self.rng.random() < 0.6:
+                    self._particle(p.x, p.y, 0, 3, 1.4, 0xFFB0B0B0, "smoke", self.rng.uniform(3, 6))
+            hit = wd.collide(p, self.tanks)
+            if hit is not None:
+                self.projectiles.remove(p)
+                if p.owner is not None:
+                    p.owner.ghosts.append(p.trail)
+                if hit != "out":
+                    self.explode(p.x, p.y, p.weapon, hit if isinstance(hit, Tank) else None)
+
+    def _particles(self, dt):
+        wd = self.world
+        for q in list(self.particles):
+            q.life -= dt
+            q.age += dt
+            if q.kind in ("smoke", "dust"):
+                q.vx *= 0.97
+                q.vy = q.vy * 0.97 + (6 if q.kind == "smoke" else -2) * dt
+                q.vx += self.wind / wd.scale * 0.15 * dt
+            elif q.kind == "ash":
+                q.vy = -8 / wd.scale
+                q.vx = self.wind / wd.scale * 0.4 + math.sin(q.age * 2 + q.size) * 6 / wd.scale
+            elif q.kind == "text":
+                q.vy -= 20 * dt
+            else:
+                q.vy -= wd.g * dt
+            q.x += q.vx * dt
+            q.y += q.vy * dt
+            landed = q.kind in ("debris", "spark", "ash") and wd.solid(q.x, q.y)
+            if q.life <= 0 or landed:
+                self.particles.remove(q)
+        for t in self.tanks:     # burning wrecks
+            if not t.alive:
+                t.smoke_t -= dt
+                if t.smoke_t <= 0:
+                    t.smoke_t = 0.07
+                    self._particle(t.x + self.rng.uniform(-wd.half, wd.half) * 0.6, t.y + wd.th * 0.8,
+                                   self.rng.uniform(-3, 3), self.rng.uniform(8, 16), 1.8, 0xFF555555,
+                                   "smoke", self.rng.uniform(4, 8))
+                    if self.rng.random() < 0.5:
+                        self._particle(t.x + self.rng.uniform(-wd.half, wd.half) * 0.5, t.y + wd.th * 0.6,
+                                       self.rng.uniform(-4, 4), self.rng.uniform(10, 25), 0.5,
+                                       self.rng.choice((0xFFFFC040, 0xFFFF7020)), "spark", 1)
+
+    def _particle(self, x, y, vx, vy, life, color, kind="debris", size=1.0, text=""):
+        if len(self.particles) < MAX_PARTICLES or kind == "text":
+            self.particles.append(Particle(x, y, vx, vy, life, color, kind, size, text))
+
+    def _collapse(self):
+        c = self.collapse
+        if c is None:
+            return
+        c["t"] += DT
+        moved = self.world.settle(c["x0"], c["x1"], self.tanks, passes=2 if self.world.scale == 1 else 1)
+        if c["t"] > 0.2 and self.rng.random() < 0.5:
+            x = self.rng.uniform(c["x0"], c["x1"])
+            self._particle(x, self.world.surface(x) + 1, self.rng.uniform(-6, 6), self.rng.uniform(2, 10),
+                           1.6, 0xFF9A7A55, "dust", self.rng.uniform(6, 12))
+        if not moved or c["t"] > 6:
+            self.collapse = None
+            for t in self.tanks:   # damage for the whole drop, not each little step
+                if t.fall_from is not None and t.vy == 0:
+                    self._land(t)
 
     def _cpu_aim(self, t, dt):
         if self.timer > 0 or self.cpu_plan is None:
@@ -336,60 +665,135 @@ class Game:
             self.fire()
 
     def _fall(self, dt):
-        settled = True
+        settled, wd = True, self.world
         for t in self.tanks:
-            g = ground_under(self.heights, t.x)
+            g = wd.support(t.x, t.y + 0.5)
             if t.y > g + 0.01:
                 settled = False
                 if t.fall_from is None:
                     t.fall_from = t.y
-                t.vy -= G * dt
+                t.vy -= wd.g * dt
                 t.y += t.vy * dt
                 if t.y <= g:
-                    drop = t.fall_from - g
-                    t.y, t.vy, t.fall_from = g, 0.0, None
-                    if drop > 6 and t.alive:
-                        self.hurt(t, (drop - 6) * 1.5)
-            else:
-                t.y = max(t.y, g)
+                    t.y, t.vy = g, 0.0
+                    if self.collapse is None:
+                        self._land(t)
+            elif t.fall_from is not None and self.collapse is None:
+                self._land(t)
         return settled
+
+    def _land(self, t):
+        drop = (t.fall_from - t.y) * self.world.scale
+        t.fall_from, t.vy = None, 0.0
+        if drop > S_FALL_SAFE and t.alive:
+            self.hurt(t, (drop - S_FALL_SAFE) * FALL_DMG_PER_S)
+            self.events.append(("thud", min(1.0, drop / 120)))
 
     def hurt(self, t, dmg):
         dmg = int(round(dmg))
         if dmg <= 0 or not t.alive:
             return
+        wd = self.world
         t.hp = max(0, t.hp - dmg)
-        self.particles.append(Particle(t.x, t.y + TANK_H + 8, 0, 12, 1.4, 0xFFFFFFFF, f"-{dmg}"))
+        self._particle(t.x, t.y + wd.th + wd.barrel * 0.6, 0, 12, 1.4, 0xFFFFFFFF, "text", text=f"-{dmg}")
+        for _ in range(10):
+            a = self.rng.uniform(0.2, math.pi - 0.2)
+            v = self.rng.uniform(40, 110) / wd.scale
+            self._particle(t.x, t.y + wd.th / 2, v * math.cos(a), v * math.sin(a), 0.5,
+                           self.rng.choice((0xFFFFF0A0, 0xFFFFC040)), "spark", 1)
         if not t.alive:
-            self.explosions.append(Explosion(t.x, t.y + TANK_H / 2, 13, dur=0.8))
-            self._debris(t.x, t.y + TANK_H / 2, 40, [0xFFFFD040, 0xFFFF7020, t.color, 0xFF404040])
+            self.effects.append(Effect("blast", t.x, t.y + wd.th / 2, wd.half * 1.8, 0.8, shake=6))
+            self._debris(t.x, t.y + wd.th / 2, 50, [0xFFFFD040, 0xFFFF7020, t.color, 0xFF404040])
+            self.events.append(("wreck", 1.0))
 
     def explode(self, x, y, weapon, direct=None):
-        r = weapon.radius
-        self.explosions.append(Explosion(x, y, r))
-        crater(self.heights, x, y, r)
-        self.terrain_version += 1
-        self._debris(x, y, int(r * 2), [0xFF8A5A2B, 0xFF6B4220, 0xFF4E8F2E, 0xFFFFC040])
+        wd = self.world
+        r = weapon.radius / wd.scale
+        if weapon.kind == "quake":
+            self._quake(x, y, weapon, direct)
+            return
+        if weapon.kind == "nuke":
+            self.effects.append(Effect("nuke", x, y, r, NUKE_LEN, shake=weapon.shake))
+            self.effects.append(Effect("shock", x, y, r * 4, 1.2, blocking=False))
+            wd.crater(x, y, r, scorch=0.3)
+            self.timers.append([1.6, lambda: self._ash(x)])
+        else:
+            self.effects.append(Effect("blast", x, y, r, 0.35 + r * wd.scale / 120, shake=weapon.shake))
+            wd.crater(x, y, r)
+        self.events.append(("nuke", 1.0) if weapon.kind == "nuke" else ("boom", min(1.0, weapon.radius / 30)))
+        self._debris(x, y, int(min(120, weapon.radius * 2.2)), [0xFF8A5A2B, 0xFF6B4220, 0xFF4E8F2E, 0xFFFFC040])
+        for _ in range(int(min(40, 4 + weapon.radius / 3))):
+            self._particle(x + self.rng.uniform(-r, r) * 0.6, y + self.rng.uniform(0, r) * 0.5,
+                           self.rng.uniform(-10, 10), self.rng.uniform(6, 20), self.rng.uniform(1.2, 2.2),
+                           self.rng.choice((0xFF6E625A, 0xFF8A7C70, 0xFF4E443E)), "smoke",
+                           self.rng.uniform(5, 10) + weapon.radius / 6)
         for t in self.tanks:
-            d = math.hypot(t.x - x, t.y + TANK_H / 2 - y)
-            reach = r + TANK_HALF
+            d = math.hypot(t.x - x, t.y + wd.th / 2 - y)
+            reach = r + wd.half
             if t is direct or d < reach:
                 frac = 1.0 if t is direct else 1 - d / reach
-                self.hurt(t, weapon.damage * (0.35 + 0.65 * frac))
+                if weapon.kind == "mini" and frac > 0.55:
+                    self.hurt(t, 999)      # one-shot kill on a direct or near-direct hit
+                else:
+                    self.hurt(t, weapon.damage * (0.35 + 0.65 * frac))
+
+    def _quake(self, x, y, weapon, direct):
+        wd = self.world
+        width, depth, drop = weapon.quake
+        half = (width / 2 / wd.scale) if width else wd.w
+        x0, x1 = x - half, x + half
+        wd.crater(x, y, weapon.radius / wd.scale)
+        wd.shatter(x0, x1, depth / wd.scale, drop / wd.scale, self.rng)
+        dur = 1.4 + 0.8 * (half * 2 * wd.scale / 3000)
+        self.effects.append(Effect("quake", x, y, half, dur, shake=weapon.shake))
+        self.events.append(("quake", min(1.0, half * 2 * wd.scale / 3000 + 0.3)))
+        if direct is not None:
+            self.hurt(direct, weapon.damage)
+
+        def start():
+            self.collapse = {"x0": x0, "x1": x1, "t": 0.0}
+        self.timers.append([0.55, start])
+
+    def _ash(self, x):
+        wd = self.world
+        for _ in range(260):
+            self._particle(x + self.rng.uniform(-0.35, 0.35) * wd.w, wd.h * self.rng.uniform(0.5, 1.05),
+                           0, 0, self.rng.uniform(3, 7), self.rng.choice((0xFF6A6A6A, 0xFF3A3A3A, 0xFFB08060)),
+                           "ash", self.rng.uniform(0, 6))
 
     def _debris(self, x, y, n, colors):
-        r = self.rng
+        r, s = self.rng, self.world.scale
         for _ in range(n):
             a = r.uniform(0.15, math.pi - 0.15)
-            v = r.uniform(25, 90)
-            self.particles.append(Particle(x, y, v * math.cos(a), v * math.sin(a),
-                                           r.uniform(0.6, 1.6), r.choice(colors)))
+            v = r.uniform(50, 180) / s
+            self._particle(x, y, v * math.cos(a), v * math.sin(a), r.uniform(0.6, 1.6), r.choice(colors),
+                           "debris", r.choice((1, 1, 2)))
+
+    def shake(self):
+        """Current screen shake amplitude in screen px."""
+        amp = 0.0
+        for e in self.effects:
+            k = e.t / e.dur
+            if e.kind == "nuke":
+                t = e.t
+                if t < 1.4:
+                    a = 0.0                               # silence while the cloud builds
+                elif t < 1.9:
+                    a = ((t - 1.4) / 0.5) ** 2            # fast, progressive onset
+                else:
+                    a = math.exp(-(t - 1.9) * 1.1)        # long, slow decay
+                amp = max(amp, e.shake * a)
+            elif e.kind == "quake":
+                amp = max(amp, e.shake * min(1, k * 4) * (1 - k))
+            elif e.shake:
+                amp = max(amp, e.shake * (1 - k) ** 2)
+        return amp
 
     def _end_turn(self):
         alive = [t.alive for t in self.tanks]
         if all(alive):
             self.turn ^= 1
-            self.wind = min(25, max(-25, self.wind + self.rng.uniform(-5, 5)))
+            self.wind = min(S_WIND, max(-S_WIND, self.wind + self.rng.uniform(-0.12, 0.12) * S_WIND))
             self.start_turn()
             return
         self.state = "over"
@@ -401,8 +805,44 @@ class Game:
             self.winner = alive.index(True)
             w = self.tanks[self.winner]
             self.message = "YOU WIN!" if w.name == "YOU" else f"{w.name} WINS!"
+        self.events.append(("round", self.winner))
 
     def score_round_and_restart(self):
         if self.state == "over" and self.winner is not None:
             self.score[self.winner] += 1
         self.new_round()
+
+
+class Controls:
+    """Held keys. The drive direction is the most recently pressed of A/D, so a key whose
+    release got lost (focus change) can't block driving the other way; reset() clears all."""
+    NAMES = ("left", "right", "up", "down", "fast")
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        for n in self.NAMES:
+            setattr(self, n, False)
+        self._drive = []
+
+    def press(self, name):
+        if name in ("drive_left", "drive_right"):
+            if name in self._drive:
+                self._drive.remove(name)
+            self._drive.append(name)
+        else:
+            setattr(self, name, True)
+
+    def release(self, name):
+        if name in ("drive_left", "drive_right"):
+            if name in self._drive:
+                self._drive.remove(name)
+        else:
+            setattr(self, name, False)
+
+    @property
+    def drive(self):
+        if not self._drive:
+            return 0
+        return -1 if self._drive[-1] == "drive_left" else 1
