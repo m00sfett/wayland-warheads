@@ -556,6 +556,23 @@ def keep_off(world, weapon):
 
 def best_shot(world, shooter, target, wind, tanks, weapon=WEAPONS[1], friends=()):
     """Grid search + refinement. Returns (angle, power, miss_distance in game px)."""
+    return run(aim_steps(world, shooter, target, wind, tanks, weapon, friends))
+
+
+def run(steps):
+    """Drive a step generator to its end and return its result."""
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+AIM_CHUNK = 20    # simulated flights per step: a few ms, so planning never stalls a frame
+
+
+def aim_steps(world, shooter, target, wind, tanks, weapon=WEAPONS[1], friends=()):
+    """best_shot as a generator: yields after about AIM_CHUNK simulated flights, returns its result."""
     quake = weapon.kind == "quake"
     keep_off_ = keep_off(world, weapon)
     # a quake only works through the ground: aim just beside the target, never onto its hull
@@ -567,13 +584,20 @@ def best_shot(world, shooter, target, wind, tanks, weapon=WEAPONS[1], friends=()
             aim_x = 2 * target.x - aim_x
 
     side = [(i - (weapon.count - 1) / 2) * weapon.spread for i in range(weapon.count)]
-    side = [o for o in side if o] if friends else []   # outer shells, checked when teammates are near
+    side = [o for o in side if o]   # outer shells: each must miss the shooter and its teammates too
 
     def unsafe(x):
         return abs(x - shooter.x) < keep_off_ or any(abs(x - f.x) < keep_off_ for f in friends)
 
+    work = 0      # flights simulated since the last yield
+
+    def flight(a, p, o=0.0):
+        nonlocal work
+        work += 1
+        return world.fly(world.launch(shooter, a, p, weapon, spread=o), wind, tanks)
+
     def score(a, p):
-        imp = world.fly(world.launch(shooter, a, p, weapon), wind, tanks)
+        imp = flight(a, p)
         if imp is None:
             return 1e9
         if quake and any(t.alive and abs(imp[0] - t.x) <= world.half + 0.5
@@ -584,20 +608,24 @@ def best_shot(world, shooter, target, wind, tanks, weapon=WEAPONS[1], friends=()
             d += 1e6  # never blow yourself or a teammate up
         elif side and d < 1e5:    # every shell of the volley has to stay clear
             for o in side:
-                imp2 = world.fly(world.launch(shooter, a, p, weapon, spread=o), wind, tanks)
+                imp2 = flight(a, p, o)
                 if imp2 is not None and unsafe(imp2[0]):
                     return d + 1e6
         return d
 
-    best = (1e18, 45, 50)
-    for a in range(10, 171, 4):
-        for p in range(20, 101, 5):
+    def search(cands):
+        nonlocal best, work
+        for a, p in cands:
             best = min(best, (score(a, p), a, p))
+            if work >= AIM_CHUNK:
+                work = 0
+                yield
+
+    best = (1e18, 45, 50)
+    yield from search([(a, p) for a in range(10, 171, 4) for p in range(20, 101, 5)])
     _, ba, bp = best
-    for a in range(ba - 4, ba + 5):
-        for p in range(bp - 5, bp + 6):
-            if 5 <= a <= 175 and 10 <= p <= 100:
-                best = min(best, (score(a, p), a, p))
+    yield from search([(a, p) for a in range(ba - 4, ba + 5) for p in range(bp - 5, bp + 6)
+                       if 5 <= a <= 175 and 10 <= p <= 100])
     return best[1], best[2], best[0]
 
 
@@ -871,10 +899,11 @@ class Game:
     def humans(self):
         return sum(not t.cpu for t in self.tanks)
 
-    def new_round(self):
+    def new_round(self, advance=True):
+        """advance=False rerolls the running round (N key): no free step towards the unlocks."""
         r = self.rng
         s = self.opts["pixel"]
-        self.round_no += 1
+        self.round_no += advance
         self.round_opts = {"terrain": self.opts["terrain"], "pixel": s}
         self.world = wd = World(self.sw // s, self.sh // s, s, self.opts["edges"])
         wd.fill(generate_heights(wd.w, wd.h, self.opts["terrain"], r))
@@ -999,11 +1028,10 @@ class Game:
             t.weapon = 1
         self.state = "aim"
         self.cpu_plan = None
+        self.planner = self._new_planner()      # advanced a step per update
         self.dodges = {}
         self.timer = 0.7
-        if t.cpu:
-            self.cpu_plan = self.plan_cpu_shot(t)
-        elif self.humans > 1:
+        if not t.cpu and self.humans > 1:
             self.banner, self.banner_t = f"{t.name}, your turn", 1.6
         if t.armed and not t.cpu:
             self.banner, self.banner_t = f"{t.name}: nuke armed, Fire launches it", 2.2
@@ -1030,6 +1058,11 @@ class Game:
         return a if any(t is enemy and d == 0 for t, d in hits) else None
 
     def plan_cpu_shot(self, me, enemy=None):
+        """(angle, power, weapon, target) for a CPU tank, computed in one go."""
+        return run(self._plan_steps(me, enemy))
+
+    def _plan_steps(self, me, enemy=None):
+        """plan_cpu_shot as a generator, so the search can be spread over several frames."""
         r, level = self.rng, me.level
         enemy = enemy or self.pick_target(me)
         if me.armed:
@@ -1066,7 +1099,8 @@ class Game:
             if not self._laser_hits_friend(me, a):
                 return a, me.power, weapon, enemy
             weapon = SHELL        # the aim noise swung the beam onto a teammate: a shell instead
-        a0, p0, _ = best_shot(self.world, me, enemy, self.wind, self.tanks, WEAPONS[weapon], self.friends(me))
+        a0, p0, _ = yield from aim_steps(self.world, me, enemy, self.wind, self.tanks, WEAPONS[weapon],
+                                         self.friends(me))
         for _ in range(6):        # aim noise, but never one that swings the shot onto a teammate
             a = min(175, max(5, a0 + r.gauss(0, 3.5 * s)))
             p = min(100, max(10, p0 + r.gauss(0, 6 * s)))
@@ -1075,10 +1109,8 @@ class Game:
         return a0, p0, weapon, enemy
 
     def _shot_spares_friends(self, me, a, p, weapon):
-        """Every shell of this shot lands clear of the shooter's teammates."""
-        friends = self.friends(me)
-        if not friends:
-            return True
+        """Every shell of this shot lands clear of the shooter and its teammates."""
+        friends = self.friends(me) + [me]
         k = keep_off(self.world, weapon)
         for i in range(weapon.count):
             o = (i - (weapon.count - 1) / 2) * weapon.spread
@@ -1229,13 +1261,17 @@ class Game:
         return True
 
     # --- simulation --------------------------------------------------
-    def update(self, dt, ctl=None):
-        """ctl: object with attrs left,right,up,down,fast (bool) and drive (-1, 0, 1)."""
+    def update(self, dt, ctl=None, think=True):
+        """ctl: object with attrs left,right,up,down,fast (bool) and drive (-1, 0, 1).
+        think=False skips the CPU's search step: the frontend allows one per frame, also when it
+        runs several updates per frame (fast-forward)."""
         self.timer -= dt
         t = self.active
         self.driving = False
         if self.state == "aim":
             if t.cpu:
+                if think:
+                    self._think()
                 self._cpu_aim(t, dt)
             elif ctl is not None and not t.armed:     # an armed nuke only launches
                 k = 3 if ctl.fast else 1
@@ -1376,6 +1412,24 @@ class Game:
             for t in self.tanks:   # damage for the whole drop, not each little step
                 if t.fall_from is not None and t.vy == 0:
                     self._land(t)
+
+    def _new_planner(self):
+        t = self.active
+        if not t.cpu:
+            return None
+        self.plan_for = (self.world.edges, self.wind)    # what the search's flights depend on
+        return self._plan_steps(t)
+
+    def _think(self):
+        """One step of the CPU's shot search; the plan is ready once the generator ends."""
+        if self.planner is None:
+            return
+        if self.plan_for != (self.world.edges, self.wind):
+            self.planner = self._new_planner()     # side walls changed in the menu: search again
+        try:
+            next(self.planner)
+        except StopIteration as done:
+            self.cpu_plan, self.planner = done.value, None
 
     def _cpu_aim(self, t, dt):
         if self.timer > 0 or self.cpu_plan is None:

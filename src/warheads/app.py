@@ -107,6 +107,7 @@ TEAM_COLORS = {"A": QColor(120, 190, 255), "B": QColor(255, 140, 110)}
 FLAKE = QColor(236, 244, 255, 235)
 HULL_SNOW = QColor(244, 247, 251)
 FF_SPEED = 6
+FF_THINK = 3      # fast-forward: CPU search steps per frame, so turns speed up without long frames
 
 
 def load_settings():
@@ -738,7 +739,7 @@ class GameView(QQuickPaintedItem):
             if gm.state == "over":
                 gm.score_round_and_restart()   # skip the wait, keep the point
             else:
-                gm.new_round()
+                gm.new_round(advance=False)
 
     def _menu_key(self, k, rep):
         """Menu navigation always uses the arrows, Enter and Backspace, whatever is bound."""
@@ -814,9 +815,11 @@ class GameView(QQuickPaintedItem):
         self.ff = self.ff and gm.cpu_only
         if not self._menu_open and not self._minimized and not self._ask_quit:
             self.acc += elapsed * (FF_SPEED if self.ff else 1)
+            steps = FF_THINK if self.ff else 1      # CPU search steps per frame: a few ms each
             while self.acc >= g.DT:
-                gm.update(g.DT, self.ctl)
+                gm.update(g.DT, self.ctl, think=steps > 0)
                 self.acc -= g.DT
+                steps -= 1
             self._sounds(gm)
         else:
             self.acc = 0.0
@@ -924,7 +927,7 @@ class GameView(QQuickPaintedItem):
         pending = [k for k in NEXT_ROUND if self._settings[k] != gm.round_opts[k]]
         if not gm.demo and gm.pending_setup(self._settings["players"], self._settings["teams"]):
             pending.append("teams")
-        thinking = bool(act.cpu and gm.state == "aim" and gm.timer > 0 and not gm.message)
+        thinking = bool(act.cpu and gm.state == "aim" and (gm.timer > 0 or gm.planner) and not gm.message)
         tanks = [{"name": t.name, "hp": int(t.hp), "color": QColor.fromRgba(t.color), "alive": t.alive,
                   "level": (f"{t.team} · " if t.team else "") + (KIND_LABELS[t.level] if t.cpu else f"P{t.slot}"),
                   "team": t.team,
