@@ -39,7 +39,21 @@ PALETTE = np.array([0x00000000, 0x00000000,          # air
                     0xFF2A2420, 0xFF1E1A17],         # scorched
                    np.uint32)
 FIRE = (QColor(255, 255, 240), QColor(255, 236, 128), QColor(255, 176, 56), QColor(230, 90, 30))
+MINI_FIRE = (QColor(255, 255, 255), QColor(200, 235, 255), QColor(120, 180, 255), QColor(60, 90, 200))
 
+# per weapon: trail, glow colour, core radius (screen px)
+WEAPON_LOOK = ((QColor(190, 225, 255, 170), QColor(150, 210, 255), 3),     # Mini Shell
+               (QColor(255, 232, 170, 190), QColor(255, 236, 170), 5),     # Shell
+               (QColor(205, 255, 150, 170), QColor(170, 240, 90), 4),      # Triple Shot
+               (QColor(255, 170, 90, 200), QColor(255, 120, 40), 8),       # Big Bertha
+               (QColor(200, 170, 120, 190), QColor(160, 210, 90), 6),      # Quake S
+               (QColor(200, 170, 120, 190), QColor(160, 210, 90), 7),      # Quake M
+               (QColor(200, 170, 120, 190), QColor(160, 210, 90), 8),      # Quake L
+               (QColor(255, 90, 70, 210), QColor(255, 60, 40), 8))         # Nuke
+FIRE_SFX = ("fire_mini", "fire_shell", "fire_triple", "fire_heavy", "fire_quake", "fire_quake", "fire_quake",
+            "fire_nuke")
+BOOM_SFX = ("boom_mini", "boom_m", "boom_s", "boom_l", "boom_m", "boom_m", "boom_m", "boom_l")
+FLY = ("fly_mini", "fly_shell", "fly_triple", "fly_heavy", "fly_quake", "fly_quake", "fly_quake", "fly_nuke")
 WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake S", "Quake M", "Quake L", "Nuke")
 LABELS = {"difficulty": {"rookie": "Rookie", "normal": "Normal", "hard": "Hard", "veteran": "Veteran",
                          "ace": "Ace"},
@@ -58,7 +72,7 @@ NEXT_ROUND = ("terrain", "pixel")
 def load_settings():
     try:
         return g.clean_settings(json.loads(CONFIG.read_text()))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return dict(g.DEFAULTS)
 
 
@@ -90,7 +104,7 @@ class Sound:
             for _ in range(self.POOL.get(name, 1)):
                 fx = QSoundEffect()
                 fx.setSource(QUrl.fromLocalFile(str(path)))
-                if name in ("whistle", "engine"):
+                if name == "engine" or name.startswith("fly_"):
                     fx.setLoopCount(QSoundEffect.Loop.Infinite.value)
                 pool.append(fx)
             self.fx[name] = pool
@@ -129,7 +143,7 @@ class Sound:
 KWIN_SCRIPT = """
 // Reports to Wayland Warheads whether a window touches the bottom panel on its screen
 // (Plasma un-floats the panel then) and how far the floating panel is inset.
-var screenName = %(screen)s, last = null;
+var screenName = %(screen)s, ownPid = %(pid)d, last = null;
 function out() { return workspace.screens.filter(function (s) { return s.name == screenName; })[0]; }
 function onDesk(w) {
     if (w.onAllDesktops) return true;
@@ -143,7 +157,7 @@ function update() {
     var bottom = area.y + area.height, excl = o.geometry.y + o.geometry.height - bottom;
     var touching = false, margin = 0;
     workspace.windowList().forEach(function (w) {
-        if (w.output != o) return;
+        if (w.output != o || w.pid == ownPid) return;   // our own full-screen overlay
         var gm = w.frameGeometry;
         if (w.dock && gm.y + gm.height >= o.geometry.y + o.geometry.height - 1)
             margin = Math.max(margin, Math.round((gm.height - excl) / 2));
@@ -191,7 +205,7 @@ class PanelTracker(QObject):
         path = CACHE / "panel-tracker.js"
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(KWIN_SCRIPT % {"screen": json.dumps(screen_name)})
+            path.write_text(KWIN_SCRIPT % {"screen": json.dumps(screen_name), "pid": os.getpid()})
         except OSError:
             return
         reply = scripting.call("loadScript", str(path), self.PLUGIN)
@@ -232,8 +246,8 @@ class TerrainView(QQuickPaintedItem):
             self.world, self.version = world, -1
             self.buf = np.zeros((world.h, world.w), np.uint32)
             self.img = QImage(self.buf.data, world.w, world.h, 4 * world.w, QImage.Format_ARGB32)
-            yy, xx = np.mgrid[0:world.h, 0:world.w]
-            self.chk = ((xx + yy) & 1).astype(np.uint8)
+            self.chk = (np.arange(world.h, dtype=np.uint8)[:, None]
+                        ^ np.arange(world.w, dtype=np.uint8)[None, :]) & 1
             world.dirty = (0, world.w)
         if world.version != self.version:
             x0, x1 = world.dirty or (0, world.w)
@@ -273,6 +287,7 @@ class GameView(QQuickPaintedItem):
         self._menu_open = False
         self._menu_row = 0
         self.mask_key = None
+        self.tops, self.tops_ver = None, None
         self.frame = 0
         self.font = QFont(UI_FONT)
         self.font.setPixelSize(15)
@@ -316,7 +331,8 @@ class GameView(QQuickPaintedItem):
     def toggleMenu(self):
         self._menu_open = not self._menu_open
         self.ctl.reset()
-        self.sound.loop("whistle", False)
+        for n in set(FLY):
+            self.sound.loop(n, False)
         self.sound.loop("engine", False)
         self.sound.play("click", 0.6)
         self.menuChanged.emit()
@@ -419,14 +435,17 @@ class GameView(QQuickPaintedItem):
         elif k == Qt.Key_Space and not e.isAutoRepeat():
             if not self.game.active.cpu:
                 self.game.fire()
-        elif Qt.Key_0 <= k <= Qt.Key_7:
-            self.game.select_weapon(k - Qt.Key_0)
+        elif Qt.Key_1 <= k <= Qt.Key_8:
+            self.game.select_weapon(k - Qt.Key_1)
         elif k == Qt.Key_Tab:
             self.game.cycle_weapon(1)
         elif k == Qt.Key_Backtab:
             self.game.cycle_weapon(-1)
         elif k == Qt.Key_N:
-            self.game.new_round()
+            if self.game.state == "over":
+                self.game.score_round_and_restart()   # skip the wait, keep the point
+            else:
+                self.game.new_round()
 
     def keyReleaseEvent(self, e):
         self.ctl.fast = bool(e.modifiers() & Qt.ShiftModifier)
@@ -468,10 +487,9 @@ class GameView(QQuickPaintedItem):
     def _sounds(self, gm):
         for name, val in gm.events:
             if name == "fire":
-                self.sound.play({"mini": "fire_mini", "quake": "fire_quake", "nuke": "fire_nuke"}
-                                .get(val, "fire_shell"))
+                self.sound.play(FIRE_SFX[val])
             elif name == "boom":
-                self.sound.play("boom_s" if val < 0.4 else "boom_m" if val < 0.8 else "boom_l")
+                self.sound.play(BOOM_SFX[val])
             elif name == "nuke":
                 self.sound.play("nuke")
             elif name == "quake":
@@ -484,7 +502,9 @@ class GameView(QQuickPaintedItem):
                 won = val is not None and not gm.tanks[val].cpu
                 self.sound.play("win" if won else "lose", 0.7)
         gm.events.clear()
-        self.sound.loop("whistle", bool(gm.projectiles), 0.5)
+        flying = FLY[max(g.WEAPONS.index(p.weapon) for p in gm.projectiles)] if gm.projectiles else None
+        for n in set(FLY):
+            self.sound.loop(n, n == flying, 0.6)
         self.sound.loop("engine", gm.driving, 0.6)
 
     def _update_mask(self, gm):
@@ -497,12 +517,17 @@ class GameView(QQuickPaintedItem):
             region = QRegion(0, 0, win.width(), win.height())
         else:
             wd, s = gm.world, gm.world.scale
-            origin = self.mapToScene(QPointF(0, 0))
+            stage = self.parentItem()
+            origin = self.mapToScene(QPointF(0, 0)) - QPointF(stage.x(), stage.y())   # without shake
+            if self.tops_ver != (id(wd), wd.version):
+                solid = wd.mat != g.AIR
+                self.tops = np.where(solid.any(axis=0), wd.h - np.argmax(solid[::-1], axis=0), 0)
+                self.tops_ver = (id(wd), wd.version)
             base = origin.y() + self.height()
             step = max(8, 48 // s)
             rects = []
             for c in range(0, wd.w, step):
-                top = max(wd.surface(c), wd.surface(min(wd.w - 1, c + step - 1)))
+                top = int(self.tops[c:c + step].max())
                 rects.append((int(origin.x() + c * s), int(base - top * s - 24), step * s + 1))
             for t in gm.tanks:
                 rects.append((int(origin.x() + (t.x - wd.half) * s - 8),
@@ -528,7 +553,7 @@ class GameView(QQuickPaintedItem):
                 need = f"{w.unlock // 2} win" + ("s" if w.unlock // 2 > 1 else "")
             else:
                 need = f"Round {w.unlock}"
-            weapons.append({"key": str(i), "name": WEAPON_SHORT[i], "locked": locked, "need": need,
+            weapons.append({"key": str(i + 1), "name": WEAPON_SHORT[i], "locked": locked, "need": need,
                             "ammo": "∞" if ammo < 0 else str(ammo), "empty": ammo == 0})
         full = self._settings["effects"] == "full"
         amp = gm.shake() if full else 0.0
@@ -538,7 +563,7 @@ class GameView(QQuickPaintedItem):
                 flash = max(flash, 1 - e.t / 0.45)
         t = self.time
         pending = [k for k in NEXT_ROUND if self._settings[k] != gm.round_opts[k]]
-        self._hud = {
+        hud = {
             "me": {"name": me.name, "hp": int(me.hp), "color": QColor.fromRgba(me.color)},
             "cpu": {"name": cpu.name, "hp": int(cpu.hp), "color": QColor.fromRgba(cpu.color)},
             "turn": gm.turn,
@@ -557,7 +582,9 @@ class GameView(QQuickPaintedItem):
             "panelOffset": self.tracker.offset if self.tracker else 0,
             "pending": pending,
         }
-        self.hudChanged.emit()
+        if hud != self._hud:
+            self._hud = hud
+            self.hudChanged.emit()
 
     # --- drawing -----------------------------------------------------
     def X(self, x):
@@ -575,8 +602,11 @@ class GameView(QQuickPaintedItem):
             self.draw_tank(painter, gm, t)
         if self._settings["ghost"]:
             for t in gm.tanks:
-                for tr in t.ghosts:
-                    self.draw_trail(painter, tr, QColor(255, 255, 255, 60), 1.2, True)
+                for tr in t.ghosts:   # dark underlay keeps it visible on bright wallpapers
+                    self.draw_trail(painter, tr, QColor(0, 0, 0, 45), 3.0, True)
+                    self.draw_trail(painter, tr, QColor(255, 255, 255, 80), 1.2, True)
+                if t.ghosts and t.ghosts[0]:
+                    self.draw_ghost_wind(painter, t)
         for e in gm.effects:
             if e.kind == "nuke":
                 self.draw_nuke(painter, e)
@@ -586,7 +616,8 @@ class GameView(QQuickPaintedItem):
             if e.kind != "nuke":
                 self.draw_effect(painter, e)
         for p in gm.projectiles:
-            self.draw_trail(painter, p.trail, QColor(255, 232, 170, 190), 1.6, False)
+            look = WEAPON_LOOK[g.WEAPONS.index(p.weapon)]
+            self.draw_trail(painter, p.trail, look[0], 2.2 if look[2] >= 7 else 1.6, False)
             self.draw_projectile(painter, p)
 
     def draw_trail(self, p, trail, color, width, dashed):
@@ -609,9 +640,33 @@ class GameView(QQuickPaintedItem):
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)
 
+    def draw_ghost_wind(self, p, t):
+        """Wind of the shot that drew this ghost trail, at the top of its arc."""
+        s, base = self.game.world.scale, self.height()
+        x, y = max(t.ghosts[0], key=lambda pt: pt[1])
+        sx, sy = x * s, max(20.0, base - y * s - 22)
+        w = t.ghost_wind / g.S_WIND
+        txt = f"{abs(w) * 10:.1f}"
+        p.setFont(self.font)
+        tw = p.fontMetrics().horizontalAdvance(txt)
+        box = QRectF(sx - (tw + 34) / 2, sy - 11, tw + 34, 22)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(27, 19, 12, 170))
+        p.drawRoundedRect(box, 11, 11)
+        ax, ay, d = box.left() + 14, sy, 1 if w >= 0 else -1
+        p.setPen(QPen(QColor(154, 208, 255, 220), 2))
+        p.drawLine(QPointF(ax - 6 * d, ay), QPointF(ax + 4 * d, ay))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(154, 208, 255, 220))
+        p.drawPolygon(QPolygonF([QPointF(ax + 8 * d, ay), QPointF(ax + 2 * d, ay - 4), QPointF(ax + 2 * d, ay + 4)]))
+        p.setPen(QColor(243, 231, 211, 210))
+        p.drawText(QRectF(box.left() + 24, box.top(), tw + 6, 22), Qt.AlignVCenter | Qt.AlignLeft, txt)
+
     def draw_projectile(self, p, pr):
         x, y = self.X(pr.x), self.Y(pr.y)
-        big = pr.weapon.kind == "nuke"
+        kind = pr.weapon.kind
+        big = kind == "nuke"
+        _, glow, r = WEAPON_LOOK[g.WEAPONS.index(pr.weapon)]
         if y < 0:      # above the screen: marker on the top edge
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(255, 196, 64) if int(self.time * 6) % 2 else QColor(255, 140, 40))
@@ -620,14 +675,25 @@ class GameView(QQuickPaintedItem):
             p.setPen(QColor(255, 230, 190))
             p.drawText(QRectF(x - 40, 17, 80, 18), Qt.AlignCenter, f"{int(-y)}")
             return
-        r = 7 if big else 5
-        grad = QRadialGradient(QPointF(x, y), r)
+        if big:
+            r *= 1.25 if int(self.time * 8) % 2 else 0.9
+        grad = QRadialGradient(QPointF(x, y), r * 1.6)
         grad.setColorAt(0, QColor(255, 255, 255))
-        grad.setColorAt(0.4, QColor(255, 120, 60) if big else QColor(255, 236, 170))
-        grad.setColorAt(1, QColor(255, 120, 40, 0))
+        grad.setColorAt(0.35, glow)
+        c = QColor(glow)
+        c.setAlpha(0)
+        grad.setColorAt(1, c)
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(grad))
-        p.drawEllipse(QPointF(x, y), r, r)
+        p.drawEllipse(QPointF(x, y), r * 1.6, r * 1.6)
+        if kind == "quake":     # seismic charge: pulsing ring
+            k = (self.time * 2.5) % 1
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(200, 240, 120, int(200 * (1 - k))), 2))
+            p.drawEllipse(QPointF(x, y), r + 10 * k, r + 10 * k)
+        elif pr.weapon.radius >= 28:   # heavy shell: dark casing in the glow
+            p.setBrush(QColor(60, 40, 30))
+            p.drawEllipse(QPointF(x, y), r * 0.45, r * 0.45)
 
     def draw_tank(self, p, gm, t):
         wd, s = gm.world, gm.world.scale
@@ -727,7 +793,14 @@ class GameView(QQuickPaintedItem):
             r = e.r * s * (0.35 + 0.65 * (1 - (1 - min(1.0, k * 1.6)) ** 3)) * 1.15
             fade = 1 - k
             grad = QRadialGradient(QPointF(x, y), max(1.0, r))
-            for stop, col, a in ((0, FIRE[0], 1), (0.3, FIRE[1], 0.95), (0.6, FIRE[2], 0.8), (1, FIRE[3], 0)):
+            colors = MINI_FIRE if e.style == "mini" else FIRE
+            if e.style == "big":    # pressure ring racing ahead of the fireball
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(255, 236, 200, int(170 * (1 - k))), 2 + 3 * (1 - k)))
+                rr = e.r * s * (0.6 + 1.8 * k)
+                p.drawEllipse(QPointF(x, y), rr, rr * 0.7)
+                p.setPen(Qt.NoPen)
+            for stop, col, a in ((0, colors[0], 1), (0.3, colors[1], 0.95), (0.6, colors[2], 0.8), (1, colors[3], 0)):
                 c = QColor(col)
                 c.setAlphaF(max(0.0, min(1.0, a * fade * (1.3 if stop < 0.3 else 1))))
                 grad.setColorAt(stop, c)
@@ -740,6 +813,15 @@ class GameView(QQuickPaintedItem):
             grad.setColorAt(1, QColor(255, 160, 40, 0))
             p.setBrush(QBrush(grad))
             p.drawEllipse(QPointF(x, y), r, r)
+        elif e.kind == "quake" and e.t < 0.7:   # dust burst where the charge hit
+            k = e.t / 0.7
+            r = 30 + 90 * (1 - (1 - k) ** 2)
+            p.setBrush(QColor(150, 120, 80, int(120 * (1 - k))))
+            p.drawEllipse(QPointF(x, y), r, r * 0.45)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(200, 240, 120, int(180 * (1 - k))), 2))
+            p.drawEllipse(QPointF(x, y), r * 1.3, r * 0.3)
+            p.setPen(Qt.NoPen)
         elif e.kind == "shock":
             r = e.r * s * (1 - (1 - k) ** 2)
             p.setBrush(Qt.NoBrush)

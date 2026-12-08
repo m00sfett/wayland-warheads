@@ -591,7 +591,7 @@ Window {
 
                     Text {
                         topPadding: 10
-                        text: "↑ ↓ choose   ← → change   Enter confirm   0–7 or Tab weapons   M mute   Q quit"
+                        text: "↑ ↓ choose   ← → change   Enter confirm   1–8 or Tab weapons   M mute   Q quit"
                         color: win.inkSoft
                         font.family: uiFont; font.pixelSize: 12
                     }

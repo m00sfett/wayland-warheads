@@ -31,7 +31,7 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 | ← / → | barrel angle |
 | ↑ / ↓ | shot power (hold Shift for faster) |
 | A / D | drive (limited fuel per turn) |
-| 0 – 7, Tab | weapon: Mini Shell, Shell, Triple Shot, Big Bertha, Quake S/M/L, Nuke |
+| 1 – 8, Tab | weapon: Mini Shell, Shell, Triple Shot, Big Bertha, Quake S/M/L, Nuke |
 | Space | fire |
 | Esc / O | options (pauses the game) |
 | M | mute |

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = 1
+VERSION = 2
 RATE = 44100
 
 
@@ -68,13 +68,23 @@ def boom(size, rng):
     return _master(0.5 * crack + 1.4 * body + (0.6 + 0.8 * size) * sub, drive=1.4 + size)
 
 
+def fire_triple(rng):
+    sec = 0.6
+    out = np.zeros(int(sec * RATE))
+    for i in range(3):     # three quick pops, slightly different pitch
+        at = int(i * 0.075 * RATE)
+        x = fire("mini", rng) * (0.9 - 0.1 * i)
+        out[at:at + len(x)] += x[:len(out) - at]
+    return _master(out, peak=0.8)
+
+
 def fire(kind, rng):
-    sec = 0.5 if kind != "nuke" else 0.9
+    sec = 0.5 if kind not in ("nuke", "heavy") else 0.9
     n = int(sec * RATE)
     pop = _band(_noise(sec, rng), 200, 3000) * _env(n, 0.001, 0.03)
-    thump = _sweep(160, 50, sec, 0.4) * _env(n, 0.002, 0.08 if kind != "nuke" else 0.2)
+    thump = _sweep(160 if kind != "heavy" else 110, 40, sec, 0.4) * _env(n, 0.002, 0.08 if kind not in ("nuke", "heavy") else 0.2)
     hiss = _band(_noise(sec, rng), 2000, 9000) * _env(n, 0.01, 0.12) * 0.3
-    gain = {"mini": 0.6, "quake": 1.1, "nuke": 1.3}.get(kind, 0.9)
+    gain = {"mini": 0.6, "quake": 1.1, "nuke": 1.3, "heavy": 1.3}.get(kind, 0.9)
     return _master((pop + thump + hiss) * gain) * (0.7 if kind == "mini" else 1)
 
 
@@ -86,13 +96,20 @@ def _loop(x, sec=0.05):
     return x[:-fade]
 
 
-def whistle(rng):
-    """Seamless 2 s loop: airy whoosh with a faint tone, played while shells fly."""
+def flight(kind, rng):
+    """Seamless 2 s loop of the air a shell pushes, no tones: lighter shells sound higher and
+    thinner, heavy ones rumble. Kept below ~1.4 kHz so nothing whines."""
     sec = 2.0
     t = _t(sec)
-    air = _band(_noise(sec, rng), 900, 2600) * (0.6 + 0.4 * np.sin(2 * np.pi * 1.5 * t))
-    tone = 0.15 * np.sin(2 * np.pi * 1320 * t + 3 * np.sin(2 * np.pi * 2 * t))
-    return _master(_loop(air + tone), peak=0.35)
+    lo, hi, gain, wobble = {"mini": (450, 1000, 0.22, 0.0), "shell": (250, 900, 0.32, 0.0),
+                            "triple": (350, 1100, 0.3, 0.0), "heavy": (70, 380, 0.45, 0.0),
+                            "quake": (50, 260, 0.45, 6.0), "nuke": (35, 200, 0.5, 0.0)}[kind]
+    air = _band(_noise(sec, rng), lo, hi) * (0.75 + 0.25 * np.sin(2 * np.pi * 1.0 * t))
+    if wobble:
+        air *= 0.6 + 0.4 * np.sin(2 * np.pi * wobble * t)
+    if kind == "nuke":       # low drone under the rush
+        air += 0.5 * np.sin(2 * np.pi * 55 * t) * (0.8 + 0.2 * np.sin(2 * np.pi * 0.5 * t))
+    return _master(_loop(air), peak=gain)
 
 
 def engine(rng):
@@ -197,14 +214,22 @@ SOUNDS = {
     "fire_mini": lambda r: fire("mini", r),
     "fire_shell": lambda r: fire("shell", r),
     "fire_quake": lambda r: fire("quake", r),
+    "fire_triple": fire_triple,
+    "fire_heavy": lambda r: fire("heavy", r),
     "fire_nuke": lambda r: fire("nuke", r),
+    "boom_mini": lambda r: boom(0.02, r),
     "boom_s": lambda r: boom(0.15, r),
     "boom_m": lambda r: boom(0.5, r),
     "boom_l": lambda r: boom(0.95, r),
     "quake_s": lambda r: quake(0.2, r),
     "quake_l": lambda r: quake(0.9, r),
     "nuke": nuke,
-    "whistle": whistle,
+    "fly_mini": lambda r: flight("mini", r),
+    "fly_shell": lambda r: flight("shell", r),
+    "fly_triple": lambda r: flight("triple", r),
+    "fly_heavy": lambda r: flight("heavy", r),
+    "fly_quake": lambda r: flight("quake", r),
+    "fly_nuke": lambda r: flight("nuke", r),
     "engine": engine,
     "thud": thud,
     "wreck": wreck,
