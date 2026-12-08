@@ -31,12 +31,14 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 | ← / → | barrel angle |
 | ↑ / ↓ | shot power (hold Shift for faster) |
 | A / D | drive (limited fuel per turn) |
-| 1 – 8, Tab | weapon: Mini Shell, Shell, Triple Shot, Big Bertha, Quake S/M/L, Nuke |
-| Space | fire |
+| 1 – 7, Tab | weapon: Mini Shell, Shell, Triple Shot, Big Bertha, Quake, Quake L, Nuke |
+| Space / Enter | fire |
 | Esc / O | options (pauses the game) |
 | M | mute |
 | N | new round |
 | Q | quit |
+
+All keys except Esc and 1 – 7 can be changed under Options → Controls, several per action.
 
 If the keys don't respond, click the ground once. Only the ground, the tanks and the HUD bar take
 clicks; everything above stays click-through, so you can keep using your desktop. On KDE Plasma

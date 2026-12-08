@@ -10,13 +10,16 @@
 - Five CPU levels from Rookie to Ace. Even Ace never hits for sure.
 - Real bitmap terrain: craters remove the ground and its grass, tunnels and overhangs stay.
   Four terrain styles from Flat to Insane.
-- Eight weapons: Mini Shell (one-shot kill on a direct hit), Shell, Triple Shot, Big Bertha,
-  Quake S/M/L (cracks the ground, it collapses, everyone on it takes fall damage) and the Nuke.
+- Seven weapons: Mini Shell (one-shot kill on a direct hit), Shell, Triple Shot, Big Bertha,
+  Quake and Quake L (a wave runs through the ground, cracks it and lets it sink; everyone on it
+  takes fall damage, you too) and the Nuke.
   Bigger weapons unlock after a few rounds (by rounds, by wins or all open).
 - The whole flight path stays visible, plus a faint ghost trail of your last shot with the wind
   it was fired in.
 - Ground that has nothing left below it falls down after every blast.
-- Every weapon looks and sounds different in flight and on impact; weapons are on keys 1–8.
+- Every weapon looks and sounds different in flight and on impact; weapons are on keys 1–7.
+- Free key bindings in the options (Controls), several keys per action. Space and Enter fire by
+  default; Esc always opens the options.
 - Bigger tanks with a longer barrel; three pixel levels (Fine, Retro, Chunky).
 - Tanks climb steps and steep slopes (uphill costs more fuel) instead of getting stuck.
 - Fixed: a tank sometimes refused to drive after switching windows (a key release got lost).
