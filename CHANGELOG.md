@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0 — 2026-12-08 (beta)
+
+- Up to four tanks per match. A new options page, Players, sets each slot to Human, a CPU level
+  (Rookie to Ace) or Off, and lets you rename it. Changes start with the next match.
+- Local hot-seat: several humans take turns at the same keyboard. Each player has their own pair
+  of drive keys (P1 A/D, P2 J/L, P3 F/H, P4 , and .), all rebindable.
+- Dodging: while someone else's shot is in the air, every other tank may drive out of the way with
+  the fuel left from its own turn. Whatever you burn dodging is missing from your next turn; the
+  turn after that starts with a full tank again. CPU tanks dodge too, more often the better they are.
+- New weapon: Laser (key 7, one per round, from round 4). It fires dead straight along the barrel,
+  ignores wind and gravity, stops at the ground without hurting it and goes through tanks:
+  60 damage on a hit, 30 on a graze, for every tank on its line. The Nuke moves to key 8.
+- The HUD shows the tank whose turn it is (or your own) on the left and everyone else on the right,
+  each with health, CPU level and wins. The last tank standing wins the round.
+
 ## 0.1.0 — 2026-12-08 (beta)
 
 - Full-screen battlefield: shells fly across the whole monitor. Only the ground, the tanks and the
