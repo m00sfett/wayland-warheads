@@ -1,6 +1,8 @@
 """Wayland layer-shell overlay (KDE layer-shell-qt via QML) that renders the game."""
+import json
 import math
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -9,236 +11,833 @@ import numpy as np
 # must be set before QGuiApplication exists: every window becomes a layer surface
 os.environ.setdefault("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell")
 
-from PySide6.QtCore import QElapsedTimer, QRectF, Qt, QTimer, QUrl  # noqa: E402
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPen  # noqa: E402
+from PySide6.QtCore import (ClassInfo, Property, QElapsedTimer, QObject, QPointF, QRect,  # noqa: E402
+                            QRectF, Qt, QTimer, QUrl, Signal, Slot)
+from PySide6.QtDBus import QDBusConnection, QDBusInterface  # noqa: E402
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QImage, QLinearGradient,  # noqa: E402
+                           QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient, QRegion)
 from PySide6.QtQml import QmlElement, QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickPaintedItem  # noqa: E402
 
 from . import game as g  # noqa: E402
+from . import sfx  # noqa: E402
 
-SCALE = 2  # logical pixels per game pixel -> retro look, not too chunky
 QML_IMPORT_NAME = "Warheads"
 QML_IMPORT_MAJOR_VERSION = 1
-OPTIONS = {"demo": False, "hard": False}
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "wayland-warheads" / "settings.json"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "wayland-warheads"
+OPTIONS = {"demo": False, "screen": ""}
+HUD_H = 52
+UI_FONT = "Fira Sans Condensed"
 
-GRASS, GRASS2 = 0xFF4E9A2E, 0xFF3C7A22
-DIRT, DIRT2, DEEP = 0xFF8A5A2B, 0xFF74481F, 0xFF5A3518
-FIRE = [0xFFFFFFFF, 0xFFFFF080, 0xFFFFC040, 0xFFFF7020, 0xFFC02010]
+# terrain palette: two shades per material for a light checker dither
+PALETTE = np.array([0x00000000, 0x00000000,          # air
+                    0xFF8A5A2B, 0xFF7A4D22,          # dirt
+                    0xFF4E9A2E, 0xFF3F8325,          # grass
+                    0xFF5E3A1C, 0xFF52321A,          # deep dirt
+                    0xFF2A2420, 0xFF1E1A17],         # scorched
+                   np.uint32)
+FIRE = (QColor(255, 255, 240), QColor(255, 236, 128), QColor(255, 176, 56), QColor(230, 90, 30))
+
+WEAPON_SHORT = ("Mini", "Shell", "Triple", "Bertha", "Quake S", "Quake M", "Quake L", "Nuke")
+LABELS = {"difficulty": {"rookie": "Rookie", "normal": "Normal", "hard": "Hard", "veteran": "Veteran",
+                         "ace": "Ace"},
+          "terrain": {"flat": "Flat", "hills": "Hills", "mountains": "Mountains", "insane": "Insane"},
+          "pixel": {1: "Fine", 2: "Retro", 3: "Chunky"},
+          "unlock": {"rounds": "By rounds", "wins": "By wins", "all": "All open"},
+          "edges": {"vanish": "Vanish", "bounce": "Bounce", "wrap": "Wrap"},
+          "ghost": {True: "On", False: "Off"},
+          "effects": {"full": "Full", "reduced": "Reduced"}}
+MENU = (("difficulty", "CPU skill"), ("terrain", "Terrain"), ("pixel", "Pixels"), ("unlock", "Unlocks"),
+        ("edges", "Side walls"), ("ghost", "Ghost trail"), ("effects", "Effects"), ("volume", "Volume"),
+        ("new", "New match"), ("quit", "Quit game"))
+NEXT_ROUND = ("terrain", "pixel")
 
 
-class Ctl:
-    left = right = up = down = fast = drive_left = drive_right = False
+def load_settings():
+    try:
+        return g.clean_settings(json.loads(CONFIG.read_text()))
+    except (OSError, ValueError):
+        return dict(g.DEFAULTS)
 
 
-KEYMAP = {Qt.Key_Left: "left", Qt.Key_Right: "right", Qt.Key_Up: "up", Qt.Key_Down: "down",
-          Qt.Key_A: "drive_left", Qt.Key_D: "drive_right", Qt.Key_Shift: "fast"}
+def save_settings(s):
+    try:
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        tmp = CONFIG.with_suffix(".tmp")
+        tmp.write_text(json.dumps(s, indent=1))
+        tmp.replace(CONFIG)
+    except OSError as e:
+        print(f"Could not save settings: {e}", file=sys.stderr)
 
 
-def render_terrain(heights):
-    w = len(heights)
-    hts = np.asarray(heights).astype(int)[None, :]
-    rows = np.arange(g.H)[:, None]
-    depth = hts - 1 - (g.H - 1 - rows)          # 0 = surface pixel, <0 = air
-    checker = ((np.arange(w)[None, :] + rows) & 1).astype(bool)
-    img = np.zeros((g.H, w), np.uint32)
-    img[depth >= 0] = DIRT
-    img[(depth >= 0) & checker & (depth % 4 < 2)] = DIRT2
-    img[(depth > 16) & checker] = DEEP
-    img[(depth >= 0) & (depth < 2)] = GRASS
-    img[(depth == 2) & checker] = GRASS2
-    return QImage(img.tobytes(), w, g.H, 4 * w, QImage.Format_ARGB32).copy()
+class Sound:
+    POOL = {"boom_s": 3, "boom_m": 3, "boom_l": 2, "thud": 2, "click": 2, "fire_shell": 2}
+
+    def __init__(self, settings):
+        self.settings = settings
+        self.fx = {}
+        self.turn = {}
+        try:
+            from PySide6.QtMultimedia import QSoundEffect
+            paths = sfx.build(CACHE / "sfx")
+        except Exception as e:   # no audio stack: play silently
+            print(f"Sound disabled: {e}", file=sys.stderr)
+            return
+        for name, path in paths.items():
+            pool = []
+            for _ in range(self.POOL.get(name, 1)):
+                fx = QSoundEffect()
+                fx.setSource(QUrl.fromLocalFile(str(path)))
+                if name in ("whistle", "engine"):
+                    fx.setLoopCount(QSoundEffect.Loop.Infinite.value)
+                pool.append(fx)
+            self.fx[name] = pool
+            self.turn[name] = 0
+
+    def volume(self):
+        return 0.0 if self.settings["mute"] else self.settings["volume"] / 100
+
+    def play(self, name, gain=1.0):
+        pool = self.fx.get(name)
+        if not pool or self.volume() == 0:
+            return
+        fx = pool[self.turn[name] % len(pool)]
+        self.turn[name] += 1
+        fx.setVolume(self.volume() * gain)
+        fx.play()
+
+    def loop(self, name, on, gain=1.0):
+        pool = self.fx.get(name)
+        if not pool:
+            return
+        fx = pool[0]
+        if on and self.volume() > 0:
+            fx.setVolume(self.volume() * gain)
+            if not fx.isPlaying():
+                fx.play()
+        elif fx.isPlaying():
+            fx.stop()
+
+    def stop_all(self):
+        for pool in self.fx.values():
+            for fx in pool:
+                fx.stop()
+
+
+KWIN_SCRIPT = """
+// Reports to Wayland Warheads whether a window touches the bottom panel on its screen
+// (Plasma un-floats the panel then) and how far the floating panel is inset.
+var screenName = %(screen)s, last = null;
+function out() { return workspace.screens.filter(function (s) { return s.name == screenName; })[0]; }
+function onDesk(w) {
+    if (w.onAllDesktops) return true;
+    var cur = workspace.currentDesktop;
+    return w.desktops.some(function (d) { return d.id == cur.id; });
+}
+function update() {
+    var o = out();
+    if (!o) return;
+    var area = workspace.clientArea(KWin.MaximizeArea, o, workspace.currentDesktop);
+    var bottom = area.y + area.height, excl = o.geometry.y + o.geometry.height - bottom;
+    var touching = false, margin = 0;
+    workspace.windowList().forEach(function (w) {
+        if (w.output != o) return;
+        var gm = w.frameGeometry;
+        if (w.dock && gm.y + gm.height >= o.geometry.y + o.geometry.height - 1)
+            margin = Math.max(margin, Math.round((gm.height - excl) / 2));
+        if (!w.normalWindow || w.minimized || !onDesk(w)) return;
+        if (gm.y + gm.height >= bottom - 1 && gm.x < area.x + area.width && gm.x + gm.width > area.x)
+            touching = true;
+    });
+    var key = touching + ":" + margin;
+    if (key === last) return;
+    last = key;
+    callDBus("io.github.m00sfett.WaylandWarheads", "/", "io.github.m00sfett.WaylandWarheads",
+             "panel", touching, margin);
+}
+function watch(w) {
+    ["frameGeometryChanged", "minimizedChanged", "desktopsChanged", "outputChanged", "maximizedChanged"]
+        .forEach(function (s) { if (w[s]) w[s].connect(update); });
+}
+workspace.windowList().forEach(watch);
+workspace.windowAdded.connect(function (w) { watch(w); update(); });
+workspace.windowRemoved.connect(update);
+workspace.currentDesktopChanged.connect(update);
+update();
+"""
+
+
+@ClassInfo({"D-Bus Interface": "io.github.m00sfett.WaylandWarheads"})
+class PanelTracker(QObject):
+    """Follows Plasma's floating panel: lifts the game by the panel's inset while it floats."""
+    SERVICE = "io.github.m00sfett.WaylandWarheads"
+    PLUGIN = "wayland-warheads-panel"
+    changed = Signal()
+
+    def __init__(self, screen_name, parent=None):
+        super().__init__(parent)
+        self.offset = 0
+        self.loaded = False
+        bus = QDBusConnection.sessionBus()
+        if not bus.isConnected() or not bus.registerService(self.SERVICE):
+            return
+        bus.registerObject("/", self, QDBusConnection.ExportAllSlots)
+        scripting = QDBusInterface("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", bus)
+        if not scripting.isValid():
+            return       # not KWin: no floating panels to follow
+        scripting.call("unloadScript", self.PLUGIN)      # leftover from a crash
+        path = CACHE / "panel-tracker.js"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(KWIN_SCRIPT % {"screen": json.dumps(screen_name)})
+        except OSError:
+            return
+        reply = scripting.call("loadScript", str(path), self.PLUGIN)
+        args = reply.arguments()
+        if not args or not isinstance(args[0], int) or args[0] < 0:
+            return
+        QDBusInterface("org.kde.KWin", f"/Scripting/Script{args[0]}", "org.kde.kwin.Script", bus).call("run")
+        self.loaded = True
+
+    @Slot(bool, int)
+    def panel(self, touching, margin):
+        off = 0 if touching else max(0, min(40, int(margin)))
+        if off != self.offset:
+            self.offset = off
+            self.changed.emit()
+
+    def stop(self):
+        if self.loaded:
+            QDBusInterface("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting",
+                           QDBusConnection.sessionBus()).call("unloadScript", self.PLUGIN)
+            self.loaded = False
+
+
+@QmlElement
+class TerrainView(QQuickPaintedItem):
+    """The terrain bitmap; repainted only when the terrain changes."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFillColor(Qt.transparent)
+        self.world = None
+        self.version = -1
+        self.buf = None
+        self.img = None
+
+    def sync(self, world):
+        if world is not self.world:
+            self.world, self.version = world, -1
+            self.buf = np.zeros((world.h, world.w), np.uint32)
+            self.img = QImage(self.buf.data, world.w, world.h, 4 * world.w, QImage.Format_ARGB32)
+            yy, xx = np.mgrid[0:world.h, 0:world.w]
+            self.chk = ((xx + yy) & 1).astype(np.uint8)
+            world.dirty = (0, world.w)
+        if world.version != self.version:
+            x0, x1 = world.dirty or (0, world.w)
+            world.dirty = None
+            mat = world.mat[::-1, x0:x1]
+            self.buf[:, x0:x1] = PALETTE[mat * 2 + self.chk[:, x0:x1]]
+            self.version = world.version
+            self.update()
+
+    def paint(self, painter):
+        wd = self.world
+        if wd is None:
+            return
+        s = wd.scale
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
+        painter.drawImage(QRectF(0, self.height() - wd.h * s, wd.w * s, wd.h * s), self.img)
 
 
 @QmlElement
 class GameView(QQuickPaintedItem):
+    hudChanged = Signal()
+    settingsChanged = Signal()
+    menuChanged = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFlag(QQuickPaintedItem.ItemAcceptsInputMethod, False)
         self.setAcceptedMouseButtons(Qt.LeftButton)
         self.setFillColor(Qt.transparent)
         self.game = None
-        self.ctl = Ctl()
-        self.terrain_img = None
-        self.terrain_ver = -1
-        self.font = QFont("Monospace")
-        self.font.setPixelSize(10)
-        self.font.setStyleStrategy(QFont.NoAntialias)
+        self.terrain = None
+        self.ctl = g.Controls()
+        self._settings = load_settings()
+        self.sound = Sound(self._settings)
+        self.tracker = None
+        self._hud = {}
+        self._menu_open = False
+        self._menu_row = 0
+        self.mask_key = None
+        self.frame = 0
+        self.font = QFont(UI_FONT)
+        self.font.setPixelSize(15)
+        self.font.setWeight(QFont.DemiBold)
         self.clock = QElapsedTimer()
         self.acc = 0.0
-        self.blink = 0.0
+        self.time = 0.0
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
         self.clock.start()
 
+    # --- QML properties ----------------------------------------------
+    def _get_hud(self):
+        return self._hud
+    hud = Property("QVariantMap", _get_hud, notify=hudChanged)
+
+    def _get_settings(self):
+        return self._settings
+    settings = Property("QVariantMap", _get_settings, notify=settingsChanged)
+
+    def _get_menu_open(self):
+        return self._menu_open
+    menuOpen = Property(bool, _get_menu_open, notify=menuChanged)
+
+    def _get_menu_row(self):
+        return self._menu_row
+    menuRow = Property(int, _get_menu_row, notify=menuChanged)
+
+    def _get_menu_model(self):
+        rows = []
+        for key, label in MENU:
+            choices = [{"value": v, "text": LABELS[key][v]} for v in g.CHOICES.get(key, [])] \
+                if key in LABELS else []
+            rows.append({"key": key, "label": label, "choices": choices,
+                         "nextRound": key in NEXT_ROUND})
+        return rows
+    menuModel = Property("QVariantList", _get_menu_model, constant=True)
+
+    @Slot()
+    def toggleMenu(self):
+        self._menu_open = not self._menu_open
+        self.ctl.reset()
+        self.sound.loop("whistle", False)
+        self.sound.loop("engine", False)
+        self.sound.play("click", 0.6)
+        self.menuChanged.emit()
+        self.forceActiveFocus()
+
+    @Slot(int)
+    def setMenuRow(self, i):
+        self._menu_row = max(0, min(len(MENU) - 1, i))
+        self.menuChanged.emit()
+
+    @Slot(str, "QVariant")
+    def setOption(self, key, value):
+        if key == "volume" and isinstance(value, (int, float)):
+            value = int(round(value))
+        new = g.clean_settings({**self._settings, key: value})
+        if new == self._settings:
+            return
+        self._settings.update(new)
+        if self.game is not None:
+            self.game.opts.update(new)
+            self.game.world.edges = new["edges"]
+        save_settings(self._settings)
+        self.sound.play("click", 0.6)
+        self.settingsChanged.emit()
+
+    @Slot()
+    def newMatch(self):
+        if self.game is not None:
+            self.game.new_match()
+        if self._menu_open:
+            self.toggleMenu()
+
+    @Slot(int)
+    def selectWeapon(self, i):
+        if self.game is not None and not self._menu_open:
+            self.game.select_weapon(i)
+            self.forceActiveFocus()
+
+    @Slot()
+    def quit(self):
+        QGuiApplication.quit()
+
+    def _activate_row(self):
+        key = MENU[self._menu_row][0]
+        if key == "new":
+            self.newMatch()
+        elif key == "quit":
+            self.quit()
+
+    def _step_option(self, d):
+        key = MENU[self._menu_row][0]
+        if key == "volume":
+            self.setOption(key, self._settings["volume"] + 10 * d)
+        elif key in g.CHOICES:
+            ch = g.CHOICES[key]
+            i = ch.index(self._settings[key])
+            self.setOption(key, ch[max(0, min(len(ch) - 1, i + d))])
+
     # --- input -------------------------------------------------------
+    KEYMAP = {Qt.Key_Left: "left", Qt.Key_Right: "right", Qt.Key_Up: "up", Qt.Key_Down: "down",
+              Qt.Key_A: "drive_left", Qt.Key_D: "drive_right"}
+
     def mousePressEvent(self, e):
         self.forceActiveFocus()
+        if self._menu_open:
+            self.toggleMenu()     # a click on the battlefield closes the menu
+
+    def focusOutEvent(self, e):
+        self.ctl.reset()          # key releases get lost while another window has focus
+        super().focusOutEvent(e)
 
     def keyPressEvent(self, e):
         k = e.key()
-        if k in KEYMAP:
+        self.ctl.fast = bool(e.modifiers() & Qt.ShiftModifier)
+        if k in (Qt.Key_Escape, Qt.Key_O):
             if not e.isAutoRepeat():
-                setattr(self.ctl, KEYMAP[k], True)
-        elif k in (Qt.Key_Escape, Qt.Key_Q):
-            QGuiApplication.quit()
+                self.toggleMenu()
+            return
+        if k == Qt.Key_M and not e.isAutoRepeat():
+            self.setOption("mute", not self._settings["mute"])
+            return
+        if k == Qt.Key_Q and not e.isAutoRepeat():
+            self.quit()
+            return
+        if self._menu_open:
+            if k == Qt.Key_Up:
+                self.setMenuRow(self._menu_row - 1)
+            elif k == Qt.Key_Down:
+                self.setMenuRow(self._menu_row + 1)
+            elif k in (Qt.Key_Left, Qt.Key_Right):
+                self._step_option(-1 if k == Qt.Key_Left else 1)
+            elif k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and not e.isAutoRepeat():
+                self._activate_row()
+            return
+        if k in self.KEYMAP:
+            if not e.isAutoRepeat():
+                self.ctl.press(self.KEYMAP[k])
         elif self.game is None:
             return
         elif k == Qt.Key_Space and not e.isAutoRepeat():
             if not self.game.active.cpu:
                 self.game.fire()
-        elif Qt.Key_1 <= k <= Qt.Key_3:
-            self.game.select_weapon(k - Qt.Key_1)
+        elif Qt.Key_0 <= k <= Qt.Key_7:
+            self.game.select_weapon(k - Qt.Key_0)
+        elif k == Qt.Key_Tab:
+            self.game.cycle_weapon(1)
+        elif k == Qt.Key_Backtab:
+            self.game.cycle_weapon(-1)
         elif k == Qt.Key_N:
             self.game.new_round()
-        self.ctl.fast = bool(e.modifiers() & Qt.ShiftModifier)
 
     def keyReleaseEvent(self, e):
-        if e.key() in KEYMAP and not e.isAutoRepeat():
-            setattr(self.ctl, KEYMAP[e.key()], False)
         self.ctl.fast = bool(e.modifiers() & Qt.ShiftModifier)
+        if e.key() in self.KEYMAP and not e.isAutoRepeat():
+            self.ctl.release(self.KEYMAP[e.key()])
+
+    def event(self, e):
+        if e.type() == e.Type.KeyPress and e.key() in (Qt.Key_Tab, Qt.Key_Backtab):
+            self.keyPressEvent(e)   # keep Tab for weapons instead of focus chain
+            return True
+        return super().event(e)
 
     # --- loop --------------------------------------------------------
     def tick(self):
         elapsed = min(0.1, self.clock.restart() / 1000)
         if self.game is None:
-            if self.width() < 100:
+            if self.width() < 200 or self.height() < 200:
                 return
-            self.game = g.Game(int(self.width()) // SCALE, demo=OPTIONS["demo"], hard=OPTIONS["hard"])
-        self.acc += elapsed
-        self.blink += elapsed
-        while self.acc >= g.DT:
-            self.game.update(g.DT, self.ctl)
-            self.acc -= g.DT
+            self.game = g.Game(int(self.width()), int(self.height()), demo=OPTIONS["demo"],
+                               settings=self._settings)
+        gm = self.game
+        self.time += elapsed
+        if not self._menu_open:
+            self.acc += elapsed
+            while self.acc >= g.DT:
+                gm.update(g.DT, self.ctl)
+                self.acc -= g.DT
+            self._sounds(gm)
+        else:
+            self.acc = 0.0
+        if self.terrain is not None:
+            self.terrain.sync(gm.world)
+        self.frame += 1
+        if self.frame % 6 == 0:
+            self._update_mask(gm)
+        self._update_hud(gm)
         self.update()
 
+    def _sounds(self, gm):
+        for name, val in gm.events:
+            if name == "fire":
+                self.sound.play({"mini": "fire_mini", "quake": "fire_quake", "nuke": "fire_nuke"}
+                                .get(val, "fire_shell"))
+            elif name == "boom":
+                self.sound.play("boom_s" if val < 0.4 else "boom_m" if val < 0.8 else "boom_l")
+            elif name == "nuke":
+                self.sound.play("nuke")
+            elif name == "quake":
+                self.sound.play("quake_s" if val < 0.6 else "quake_l")
+            elif name == "thud":
+                self.sound.play("thud", 0.5 + 0.5 * val)
+            elif name == "wreck":
+                self.sound.play("wreck")
+            elif name == "round":
+                won = val is not None and not gm.tanks[val].cpu
+                self.sound.play("win" if won else "lose", 0.7)
+        gm.events.clear()
+        self.sound.loop("whistle", bool(gm.projectiles), 0.5)
+        self.sound.loop("engine", gm.driving, 0.6)
+
+    def _update_mask(self, gm):
+        """Input region: battlefield ground, tanks and HUD. The sky stays click-through."""
+        win = self.window()
+        if win is None:
+            return
+        if self._menu_open:
+            key = "menu"
+            region = QRegion(0, 0, win.width(), win.height())
+        else:
+            wd, s = gm.world, gm.world.scale
+            origin = self.mapToScene(QPointF(0, 0))
+            base = origin.y() + self.height()
+            step = max(8, 48 // s)
+            rects = []
+            for c in range(0, wd.w, step):
+                top = max(wd.surface(c), wd.surface(min(wd.w - 1, c + step - 1)))
+                rects.append((int(origin.x() + c * s), int(base - top * s - 24), step * s + 1))
+            for t in gm.tanks:
+                rects.append((int(origin.x() + (t.x - wd.half) * s - 8),
+                              int(base - (t.y + wd.pivot + wd.barrel) * s - 34), wd.half * 2 * s + 16))
+            key = tuple(rects) + (win.width(), win.height())
+            if key == self.mask_key:
+                return
+            region = QRegion()
+            for x, y, w in rects:
+                region = region.united(QRegion(QRect(x, max(0, y), w, win.height() - max(0, y))))
+        if key != self.mask_key:
+            self.mask_key = key
+            win.setMask(region)
+
+    def _update_hud(self, gm):
+        me, cpu = gm.tanks
+        wd = gm.world
+        weapons = []
+        for i, w in enumerate(g.WEAPONS):
+            ammo = me.ammo[i]
+            locked = not gm.unlocked(me, i)
+            if gm.opts["unlock"] == "wins":
+                need = f"{w.unlock // 2} win" + ("s" if w.unlock // 2 > 1 else "")
+            else:
+                need = f"Round {w.unlock}"
+            weapons.append({"key": str(i), "name": WEAPON_SHORT[i], "locked": locked, "need": need,
+                            "ammo": "∞" if ammo < 0 else str(ammo), "empty": ammo == 0})
+        full = self._settings["effects"] == "full"
+        amp = gm.shake() if full else 0.0
+        flash = 0.0
+        for e in gm.effects:
+            if e.kind == "nuke" and e.t < 0.45 and full:
+                flash = max(flash, 1 - e.t / 0.45)
+        t = self.time
+        pending = [k for k in NEXT_ROUND if self._settings[k] != gm.round_opts[k]]
+        self._hud = {
+            "me": {"name": me.name, "hp": int(me.hp), "color": QColor.fromRgba(me.color)},
+            "cpu": {"name": cpu.name, "hp": int(cpu.hp), "color": QColor.fromRgba(cpu.color)},
+            "turn": gm.turn,
+            "angle": int(round(me.angle)), "power": int(round(me.power)),
+            "fuel": max(0.0, me.fuel / (g.S_FUEL / wd.scale)),
+            "weapon": me.weapon, "weapons": weapons,
+            "cpuWeapon": WEAPON_SHORT[cpu.weapon],
+            "wind": gm.wind / g.S_WIND, "windText": f"{abs(gm.wind) / g.S_WIND * 10:.1f}",
+            "score": f"{gm.score[0]} : {gm.score[1]}", "round": gm.round_no,
+            "difficulty": LABELS["difficulty"][self._settings["difficulty"]],
+            "message": gm.message,
+            "thinking": bool(gm.active.cpu and gm.state == "aim" and gm.timer > 0 and not gm.message),
+            "shakeX": amp * math.sin(t * 57.0) * (0.6 + 0.4 * math.sin(t * 13.0)),
+            "shakeY": amp * math.cos(t * 61.0) * (0.6 + 0.4 * math.cos(t * 17.0)),
+            "flash": flash,
+            "panelOffset": self.tracker.offset if self.tracker else 0,
+            "pending": pending,
+        }
+        self.hudChanged.emit()
+
     # --- drawing -----------------------------------------------------
+    def X(self, x):
+        return x * self.game.world.scale
+
+    def Y(self, y):
+        return self.height() - y * self.game.world.scale
+
     def paint(self, painter):
         gm = self.game
         if gm is None:
             return
-        if gm.terrain_version != self.terrain_ver:
-            self.terrain_img = render_terrain(gm.heights)
-            self.terrain_ver = gm.terrain_version
-        frame = QImage(gm.w, g.H, QImage.Format_ARGB32_Premultiplied)
-        frame.fill(Qt.transparent)
-        p = QPainter(frame)
-        p.drawImage(0, 0, self.terrain_img)
-        self.draw_world(p, gm)
-        self.draw_hud(p, gm)
-        p.end()
-        painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
-        painter.drawImage(QRectF(0, 0, gm.w * SCALE, g.H * SCALE), frame)
-
-    @staticmethod
-    def sy(y):
-        return g.H - 1 - int(round(y))
-
-    def px(self, p, x, y, color):
-        p.fillRect(int(x), self.sy(y), 1, 1, QColor.fromRgba(color))
-
-    def draw_world(self, p, gm):
+        painter.setRenderHint(QPainter.Antialiasing, True)
         for t in gm.tanks:
-            self.draw_tank(p, gm, t)
-        for pr in gm.projectiles:
-            for i, (tx, ty) in enumerate(pr.trail[::2]):
-                if ty < g.H:
-                    self.px(p, tx, ty, 0x50FFFFFF if i % 2 else 0x90FFE080)
-            if pr.y < g.H:
-                p.fillRect(int(pr.x) - 1, self.sy(pr.y) - 1, 2, 2, QColor(255, 255, 255))
-            else:  # off the top: blinking marker
-                if int(self.blink * 8) % 2:
-                    p.fillRect(int(pr.x) - 1, 0, 3, 2, QColor(255, 220, 64))
-        for e in gm.explosions:
-            k = e.t / e.dur
-            r = e.r * (0.4 + 0.6 * math.sin(min(1, k * 1.6) * math.pi / 2))
-            col = QColor.fromRgba(FIRE[min(len(FIRE) - 1, int(k * len(FIRE)))])
-            p.setPen(Qt.NoPen)
-            p.setBrush(col)
-            p.drawEllipse(QRectF(e.x - r, self.sy(e.y) - r, 2 * r, 2 * r))
-            if k < 0.3:
-                p.setBrush(QColor(255, 255, 255))
-                p.drawEllipse(QRectF(e.x - r / 2, self.sy(e.y) - r / 2, r, r))
+            self.draw_tank(painter, gm, t)
+        if self._settings["ghost"]:
+            for t in gm.tanks:
+                for tr in t.ghosts:
+                    self.draw_trail(painter, tr, QColor(255, 255, 255, 60), 1.2, True)
+        for e in gm.effects:
+            if e.kind == "nuke":
+                self.draw_nuke(painter, e)
         for q in gm.particles:
-            if q.text:
-                self.text(p, int(q.x) - 6, self.sy(q.y), q.text, 0xFFFFFFFF)
+            self.draw_particle(painter, q)
+        for e in gm.effects:
+            if e.kind != "nuke":
+                self.draw_effect(painter, e)
+        for p in gm.projectiles:
+            self.draw_trail(painter, p.trail, QColor(255, 232, 170, 190), 1.6, False)
+            self.draw_projectile(painter, p)
+
+    def draw_trail(self, p, trail, color, width, dashed):
+        if len(trail) < 2:
+            return
+        s, base = self.game.world.scale, self.height()
+        path = QPainterPath()
+        prev = None
+        for x, y in trail:
+            pt = QPointF(x * s, base - y * s)
+            if prev is None or abs(pt.x() - prev.x()) > 200:   # wrap jump: start a new segment
+                path.moveTo(pt)
             else:
-                self.px(p, q.x, q.y, q.color)
+                path.lineTo(pt)
+            prev = pt
+        pen = QPen(color, width)
+        if dashed:
+            pen.setDashPattern([4, 4])
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+
+    def draw_projectile(self, p, pr):
+        x, y = self.X(pr.x), self.Y(pr.y)
+        big = pr.weapon.kind == "nuke"
+        if y < 0:      # above the screen: marker on the top edge
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 196, 64) if int(self.time * 6) % 2 else QColor(255, 140, 40))
+            p.drawPolygon(QPolygonF([QPointF(x, 3), QPointF(x - 7, 15), QPointF(x + 7, 15)]))
+            p.setFont(self.font)
+            p.setPen(QColor(255, 230, 190))
+            p.drawText(QRectF(x - 40, 17, 80, 18), Qt.AlignCenter, f"{int(-y)}")
+            return
+        r = 7 if big else 5
+        grad = QRadialGradient(QPointF(x, y), r)
+        grad.setColorAt(0, QColor(255, 255, 255))
+        grad.setColorAt(0.4, QColor(255, 120, 60) if big else QColor(255, 236, 170))
+        grad.setColorAt(1, QColor(255, 120, 40, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(grad))
+        p.drawEllipse(QPointF(x, y), r, r)
 
     def draw_tank(self, p, gm, t):
-        x, y = int(round(t.x)), t.y
-        body = QColor.fromRgba(t.color if t.alive else 0xFF404040)
-        dark, light = body.darker(170), body.lighter(130)
-        b = self.sy(y)
-        if t.alive:  # 2 px thick barrel, drawn first so the turret overlaps its root
+        wd, s = gm.world, gm.world.scale
+        half, th = wd.half, wd.th
+        x0 = int(round(t.x))
+        base = self.height()
+        body = QColor.fromRgba(t.color if t.alive else 0xFF3A3A3A)
+        dark, light = body.darker(165), body.lighter(125)
+
+        def blk(gx, gy, gw, gh, col):   # gy: game row from the ground up
+            p.fillRect(QRectF(gx * s, base - (gy + gh) * s, gw * s, gh * s), col)
+
+        p.setRenderHint(QPainter.Antialiasing, False)
+        y = int(round(t.y))
+        if t.alive:     # barrel first, so the turret overlaps its root
             a = math.radians(t.angle)
-            for i in range(2, g.BARREL + 1):
-                bx, by = x + i * math.cos(a), y + g.PIVOT + i * math.sin(a)
-                self.px(p, bx, by, 0xFFD8D8D8)
-                self.px(p, bx, by - 1, 0xFF9A9A9A)
-        p.fillRect(x - 6, b, 13, 1, QColor(75, 75, 75))              # track bottom
-        for wx in range(x - 6, x + 7, 3):
-            p.fillRect(wx, b - 1, 2, 1, QColor(140, 140, 140))       # wheels
-        p.fillRect(x - 7, b - 2, 15, 1, QColor(45, 45, 45))          # track top
-        p.fillRect(x - 7, b - 3, 15, 1, dark)                        # hull
-        p.fillRect(x - 6, b - 4, 13, 1, body)
-        p.fillRect(x - 5, b - 5, 11, 1, light)
-        p.fillRect(x - 3, b - 6, 7, 1, body)                         # turret
-        p.fillRect(x - 2, b - 7, 5, 1, light)
+            bt = max(1, round(4 / s))
+            for i in range(2, wd.barrel + 1):
+                bx, by = x0 + i * math.cos(a), y + wd.pivot + i * math.sin(a)
+                blk(int(bx) - bt // 2, int(by) - bt // 2, bt, bt, QColor(206, 206, 200))
+                blk(int(bx) - bt // 2, int(by) - bt // 2, bt, 1, QColor(140, 140, 136))
+        rows = [(0.0, "track"), (0.14, "wheels"), (0.32, "tracktop"), (0.4, "hull_d"),
+                (0.5, "hull"), (0.58, "hull_l"), (0.66, "turret"), (0.9, "turret_l")]
+        wheel = max(2, round(6 / s))
+        for j in range(th):
+            f = j / th
+            kind = [k for lim, k in rows if f >= lim][-1]
+            gy = y + j
+            if kind == "track":
+                blk(x0 - half + 1, gy, 2 * half - 1, 1, QColor(70, 70, 68))
+            elif kind == "wheels":
+                for wx in range(x0 - half + 1, x0 + half, wheel):
+                    blk(wx, gy, max(1, wheel - 1), 1, QColor(150, 150, 144))
+            elif kind == "tracktop":
+                blk(x0 - half, gy, 2 * half + 1, 1, QColor(42, 42, 40))
+            elif kind == "hull_d":
+                blk(x0 - half, gy, 2 * half + 1, 1, dark)
+            elif kind == "hull":
+                blk(x0 - half + 1, gy, 2 * half - 1, 1, body)
+            elif kind == "hull_l":
+                blk(x0 - half + 2, gy, 2 * half - 3, 1, light)
+            else:
+                k = (f - 0.66) / 0.34
+                tw = max(2, int(half * (0.55 - 0.25 * k)))
+                blk(x0 - tw, gy, 2 * tw + 1, 1, light if kind == "turret_l" else body)
+        p.setRenderHint(QPainter.Antialiasing, True)
         if not t.alive:
-            if int(self.blink * 6 + x) % 3 == 0:
-                self.px(p, x, y + g.TANK_H + (self.blink * 3 % 5), 0xA0808080)  # smoke
             return
-        hp_y = b - int(g.PIVOT + g.BARREL) - 3  # above the barrel even when it points straight up
-        p.fillRect(x - 7, hp_y, 15, 2, QColor(0, 0, 0, 160))
-        p.fillRect(x - 7, hp_y, max(1, int(15 * t.hp / 100)), 2,
-                   QColor(80, 220, 80) if t.hp > 50 else QColor(240, 200, 40) if t.hp > 25 else QColor(240, 60, 60))
-        if t is gm.active and gm.state == "aim" and int(self.blink * 3) % 2:
-            p.fillRect(x, hp_y - 6, 1, 3, QColor(255, 255, 255))     # turn marker
-            p.fillRect(x - 1, hp_y - 4, 3, 1, QColor(255, 255, 255))
-            p.fillRect(x - 2, hp_y - 5, 5, 1, QColor(255, 255, 255))
+        cx = x0 * s
+        top = base - (y + wd.pivot + wd.barrel) * s - 14
+        bw = 2 * half * s
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRoundedRect(QRectF(cx - bw / 2 - 1, top - 1, bw + 2, 6), 3, 3)
+        hpc = body if t.hp > 30 else QColor(255, 176, 56)
+        p.setBrush(hpc)
+        p.drawRoundedRect(QRectF(cx - bw / 2, top, max(2.0, bw * t.hp / 100), 4), 2, 2)
+        if t is gm.active and gm.state == "aim":
+            bob = 3 * math.sin(self.time * 5)
+            p.setBrush(QColor(255, 210, 90))
+            p.drawPolygon(QPolygonF([QPointF(cx, top - 6 + bob), QPointF(cx - 6, top - 14 + bob),
+                                     QPointF(cx + 6, top - 14 + bob)]))
 
-    def text(self, p, x, y, s, color=0xFFFFFFFF):
-        p.setFont(self.font)
-        p.setPen(QColor(0, 0, 0, 200))
-        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            p.drawText(x + dx, y + dy, s)
-        p.setPen(QColor.fromRgba(color))
-        p.drawText(x, y, s)
+    def draw_particle(self, p, q):
+        s = self.game.world.scale
+        x, y = q.x * s, self.height() - q.y * s
+        if q.kind == "text":
+            p.setFont(self.font)
+            p.setPen(QColor(0, 0, 0, 170))
+            p.drawText(QRectF(x - 39, y - 9, 80, 20), Qt.AlignCenter, q.text)
+            p.setPen(QColor(255, 248, 230))
+            p.drawText(QRectF(x - 40, y - 10, 80, 20), Qt.AlignCenter, q.text)
+        elif q.kind in ("smoke", "dust"):
+            life = max(0.0, min(1.0, q.life / 1.6))
+            r = q.size * (1 + q.age * 1.4)
+            c = QColor.fromRgba(q.color)
+            c.setAlpha(int(110 * life))
+            p.setPen(Qt.NoPen)
+            p.setBrush(c)
+            p.drawEllipse(QPointF(x, y), r, r)
+        elif q.kind == "ash":
+            c = QColor.fromRgba(q.color)
+            c.setAlpha(int(200 * min(1.0, q.life)))
+            p.fillRect(QRectF(x, y, 2, 2), c)
+        elif q.kind == "spark":
+            p.fillRect(QRectF(x - 1, y - 1, max(2, s), max(2, s)), QColor.fromRgba(q.color))
+        else:
+            sz = q.size * s
+            p.fillRect(QRectF(x, y, sz, sz), QColor.fromRgba(q.color))
 
-    def draw_hud(self, p, gm):
-        me, cpu = gm.tanks
-        t = gm.active
-        w = g.WEAPONS[t.weapon]
-        ammo = "" if t.ammo[t.weapon] < 0 else f" x{t.ammo[t.weapon]}"
-        self.text(p, 3, 10, f"{me.name} {int(me.hp):3d}%", me.color)
-        self.text(p, gm.w - 70, 10, f"{cpu.name} {int(cpu.hp):3d}%", cpu.color)
-        info = f"{t.name}: ANGLE {int(round(t.angle)):3d}  POWER {int(round(t.power)):3d}  " \
-               f"[{t.weapon + 1}] {w.name.upper()}{ammo}  FUEL {int(t.fuel):2d}"
-        self.text(p, 3, 21, info, 0xFFE0E0E0)
-        arrows = ">" * min(5, int(abs(gm.wind) / 5) + 1) if gm.wind > 0 else "<" * min(5, int(abs(gm.wind) / 5) + 1)
-        mid = gm.w // 2
-        self.text(p, mid - 36, 10, f"WIND {arrows} {abs(gm.wind):4.1f}", 0xFF9AD0FF)
-        self.text(p, mid - 12, 21, f"{gm.score[0]} : {gm.score[1]}", 0xFFFFFFFF)
-        if t.cpu and gm.state == "aim" and gm.timer > 0:
-            self.text(p, mid - 40, 32, "CPU THINKING ...", 0xFFFFD060)
-        if gm.message:
-            self.text(p, mid - len(gm.message) * 3, 46, gm.message, 0xFFFFE040)
-            self.text(p, mid - 55, 58, "N = new round now", 0xFFC0C0C0)
+    def draw_effect(self, p, e):
+        s = self.game.world.scale
+        x, y = e.x * s, self.height() - e.y * s
+        k = e.t / e.dur
+        p.setPen(Qt.NoPen)
+        if e.kind == "blast":
+            r = e.r * s * (0.35 + 0.65 * (1 - (1 - min(1.0, k * 1.6)) ** 3)) * 1.15
+            fade = 1 - k
+            grad = QRadialGradient(QPointF(x, y), max(1.0, r))
+            for stop, col, a in ((0, FIRE[0], 1), (0.3, FIRE[1], 0.95), (0.6, FIRE[2], 0.8), (1, FIRE[3], 0)):
+                c = QColor(col)
+                c.setAlphaF(max(0.0, min(1.0, a * fade * (1.3 if stop < 0.3 else 1))))
+                grad.setColorAt(stop, c)
+            p.setBrush(QBrush(grad))
+            p.drawEllipse(QPointF(x, y), r, r)
+        elif e.kind == "muzzle":
+            r = 14 * (1 - k)
+            grad = QRadialGradient(QPointF(x, y), max(1.0, r))
+            grad.setColorAt(0, QColor(255, 255, 230, 240))
+            grad.setColorAt(1, QColor(255, 160, 40, 0))
+            p.setBrush(QBrush(grad))
+            p.drawEllipse(QPointF(x, y), r, r)
+        elif e.kind == "shock":
+            r = e.r * s * (1 - (1 - k) ** 2)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(255, 240, 220, int(160 * (1 - k))), 3 + 6 * (1 - k)))
+            p.drawEllipse(QPointF(x, y), r, r * 0.22)
+
+    def draw_nuke(self, p, e):
+        """Flash, silent growth of the mushroom, cloud turning to fire with the quake, slow fade."""
+        s = self.game.world.scale
+        H = self.height()
+        t = e.t
+        cx, gy = e.x * s, H - e.y * s
+        R = e.r * s
+        fade = max(0.0, min(1.0, (g.NUKE_LEN - t) / 1.4))
+        if t < 1.4:
+            fire = 0.18
+        elif t < 1.9:
+            fire = 0.18 + 0.82 * ((t - 1.4) / 0.5) ** 2
+        else:
+            fire = math.exp(-(t - 1.9) / 1.3)
+        p.setPen(Qt.NoPen)
+        # glowing crater
+        grad = QRadialGradient(QPointF(cx, gy), R * 1.3)
+        grad.setColorAt(0, QColor(255, 210, 120, int(230 * max(fire, 0.4) * fade)))
+        grad.setColorAt(0.5, QColor(220, 70, 20, int(150 * fade)))
+        grad.setColorAt(1, QColor(120, 20, 10, 0))
+        p.setBrush(QBrush(grad))
+        p.drawEllipse(QPointF(cx, gy), R * 1.3, R * 0.8)
+        # initial fireball hugging the ground
+        if t < 1.0:
+            k = t / 1.0
+            r = R * (0.5 + 0.6 * math.sqrt(k))
+            grad = QRadialGradient(QPointF(cx, gy - r * 0.3), r)
+            grad.setColorAt(0, QColor(255, 255, 235, int(255 * (1 - k))))
+            grad.setColorAt(0.5, QColor(255, 190, 70, int(220 * (1 - k))))
+            grad.setColorAt(1, QColor(255, 90, 30, 0))
+            p.setBrush(QBrush(grad))
+            p.drawEllipse(QPointF(cx, gy - r * 0.3), r, r)
+        # the mushroom
+        rise = 1 - (1 - min(1.0, max(0.0, (t - 0.1) / 1.7))) ** 3
+        top_y = gy - (0.16 + 0.34 * rise) * H - 0.03 * H * max(0.0, t - 1.8)
+        cap_w = R * (0.7 + 1.5 * rise)
+        cap_h = cap_w * 0.45
+        stem_w = R * (0.22 + 0.16 * rise)
+        smoke = QColor(70, 56, 48, int(235 * fade))
+        smoke2 = QColor(110, 88, 72, int(220 * fade))
+        stem = QPainterPath()
+        stem.moveTo(cx - stem_w * 1.6, gy)
+        stem.cubicTo(cx - stem_w * 0.6, gy - (gy - top_y) * 0.4, cx - stem_w, top_y + cap_h * 0.4,
+                     cx - stem_w * 0.8, top_y)
+        stem.lineTo(cx + stem_w * 0.8, top_y)
+        stem.cubicTo(cx + stem_w, top_y + cap_h * 0.4, cx + stem_w * 0.6, gy - (gy - top_y) * 0.4,
+                     cx + stem_w * 1.6, gy)
+        stem.closeSubpath()
+        p.setBrush(smoke)
+        p.drawPath(stem)
+        # stem glow, hottest in the middle
+        lg = QLinearGradient(cx - stem_w * 0.6, 0, cx + stem_w * 0.6, 0)
+        lg.setColorAt(0, QColor(255, 140, 50, 0))
+        lg.setColorAt(0.5, QColor(255, 170, 70, int(190 * fire * fade)))
+        lg.setColorAt(1, QColor(255, 140, 50, 0))
+        p.setBrush(QBrush(lg))
+        p.drawRect(QRectF(cx - stem_w * 0.6, top_y + cap_h * 0.2, stem_w * 1.2, gy - top_y - cap_h * 0.2))
+        # cap made of puffs; with the quake they catch fire
+        rng = np.random.default_rng(int(e.x * 977) & 0xFFFF)
+        puffs = rng.uniform(-1, 1, (16, 3))
+        for i, (dx, dy, dr) in enumerate(puffs):
+            px_, py_ = cx + dx * cap_w * 0.55, top_y + dy * cap_h * 0.35
+            pr = cap_h * (0.45 + 0.2 * dr)
+            p.setBrush(smoke if i % 2 else smoke2)
+            p.drawEllipse(QPointF(px_, py_), pr * 1.1, pr)
+        for i, (dx, dy, dr) in enumerate(puffs[:10]):
+            px_, py_ = cx + dx * cap_w * 0.42, top_y + dy * cap_h * 0.25
+            pr = cap_h * (0.35 + 0.15 * dr) * (0.8 + 0.4 * fire)
+            heat = fire * fade * (0.55 + 0.45 * math.sin(t * 9 + i * 1.7))
+            grad = QRadialGradient(QPointF(px_, py_), max(1.0, pr))
+            grad.setColorAt(0, QColor(255, 250, 200, int(255 * min(1.0, heat * 1.2))))
+            grad.setColorAt(0.45, QColor(255, 170, 60, int(230 * heat)))
+            grad.setColorAt(1, QColor(220, 60, 20, 0))
+            p.setBrush(QBrush(grad))
+            p.drawEllipse(QPointF(px_, py_), pr, pr)
+        # condensation ring around the stem
+        if t > 1.4:
+            k = min(1.0, (t - 1.4) / 1.2)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(230, 220, 210, int(150 * fade * (1 - 0.5 * k))), 5))
+            ry = top_y + (gy - top_y) * 0.45
+            p.drawEllipse(QPointF(cx, ry), stem_w * (2 + 2.5 * k), stem_w * (0.5 + 0.5 * k))
+            p.setPen(Qt.NoPen)
+
 
 def main(argv=None):
     argv = sys.argv if argv is None else argv
     OPTIONS["demo"] = "--demo" in argv
-    OPTIONS["hard"] = "--hard" in argv
     app = QGuiApplication(argv)
     app.setApplicationName("wayland-warheads")
-    engine = QQmlApplicationEngine()
-    engine.rootContext().setContextProperty("stripHeight", g.H * SCALE)
-    engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("main.qml"))))
-    if not engine.rootObjects():
-        print("Could not load QML (is layer-shell-qt installed?)", file=sys.stderr)
-        return 1
-    win = engine.rootObjects()[0]
+    for f in sorted((ROOT / "assets" / "fonts").glob("*.ttf")):
+        QFontDatabase.addApplicationFont(str(f))
     screens = QGuiApplication.screens()
     wanted = argv[argv.index("--screen") + 1] if "--screen" in argv[:-1] else None
     by_name = [s for s in screens if s.name() == wanted]
@@ -246,9 +845,24 @@ def main(argv=None):
         print(f"Unknown screen {wanted!r}, available: {[s.name() for s in screens]}", file=sys.stderr)
     # default: the biggest screen, Qt's "primary" is often the small side monitor
     scr = by_name[0] if by_name else max(screens, key=lambda s: s.size().width() * s.size().height())
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("hudHeight", HUD_H)
+    engine.rootContext().setContextProperty("uiFont", UI_FONT)
+    engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("main.qml"))))
+    if not engine.rootObjects():
+        print("Could not load QML (is layer-shell-qt installed?)", file=sys.stderr)
+        return 1
+    win = engine.rootObjects()[0]
+    view = win.findChild(GameView, "view")
+    view.terrain = win.findChild(TerrainView, "terrain")
+    tracker = PanelTracker(scr.name())
+    view.tracker = tracker
     win.setScreen(scr)
-    win.setWidth(scr.size().width())
     win.show()
     win.requestActivate()
-    win.findChild(GameView, "view").forceActiveFocus()
+    view.forceActiveFocus()
+    for sig in (signal.SIGTERM, signal.SIGINT):   # quit cleanly so the KWin script gets unloaded
+        signal.signal(sig, lambda *_: app.quit())
+    app.aboutToQuit.connect(tracker.stop)
+    app.aboutToQuit.connect(view.sound.stop_all)
     return app.exec()
