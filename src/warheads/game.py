@@ -43,31 +43,35 @@ DEFAULT_KEYS = {"aim_left": [K_LEFT], "aim_right": [K_RIGHT], "power_up": [K_UP]
                 **{f"p{n}_{d}": [ord(ks[i])] for n, ks in DRIVE_KEYS.items() for i, d in enumerate(("left", "right"))},
                 "menu": [ord("O")], "mute": [ord("M")], "new_round": [ord("N")], "quit": [ord("Q")]}
 MAX_KEYS = 4
+KEY_LIMIT = 0x01FFFFFF       # Qt.Key_unknown and above are not real keys
 # Esc always opens the menu and 1-8 pick weapons; modifiers (Shift = fine/fast aim) can't be bound
 RESERVED_KEYS = {K_ESC} | {ord(str(i)) for i in range(1, 9)}
 MODIFIER_KEYS = {0x01000020, 0x01000021, 0x01000022, 0x01000023, 0x01000024, 0x01001103}
 
 
 def clean_keys(raw):
-    """Validate key bindings; an action with no valid keys falls back to its defaults."""
+    """Validate key bindings. An action missing from `raw` (or not a list) gets its defaults; an
+    explicit empty list stays empty. Explicit keys win over defaults of other actions."""
     out, used = {}, set()
     raw = dict(raw) if isinstance(raw, dict) else {}
     for d in ("left", "right"):        # 0.1 had one drive pair
         if f"drive_{d}" in raw and f"p1_{d}" not in raw:
             raw[f"p1_{d}"] = raw[f"drive_{d}"]
     for action, _ in KEY_ACTIONS:
-        keys = []
         vals = raw.get(action)
-        for k in vals if isinstance(vals, list) else []:
-            if isinstance(k, int) and not isinstance(k, bool) and 0 < k < 0x7FFFFFFF \
+        if not isinstance(vals, list):
+            continue
+        keys = out[action] = []
+        for k in vals:
+            if isinstance(k, int) and not isinstance(k, bool) and 0 < k < KEY_LIMIT \
                     and k not in RESERVED_KEYS | MODIFIER_KEYS and k not in used and len(keys) < MAX_KEYS:
                 keys.append(k)
                 used.add(k)
-        if action not in raw or not isinstance(vals, list):
-            keys = [k for k in DEFAULT_KEYS[action] if k not in used]
-            used.update(keys)
-        out[action] = keys
-    return out
+    for action, _ in KEY_ACTIONS:
+        if action not in out:
+            out[action] = [k for k in DEFAULT_KEYS[action] if k not in used]
+            used.update(out[action])
+    return {a: out[a] for a, _ in KEY_ACTIONS}
 
 
 def bind_key(keys, action, key):

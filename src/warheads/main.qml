@@ -656,6 +656,7 @@ Window {
                                     }
                                 }
                                 Rectangle {   // add / waiting for a key
+                                    id: addBtn
                                     height: 28; radius: 6
                                     width: addText.implicitWidth + 22
                                     color: crow.grabbing ? win.amber : (addMouse.containsMouse ? win.wellHover : "transparent")
@@ -670,7 +671,7 @@ Window {
                                     SequentialAnimation on opacity {
                                         running: crow.grabbing
                                         loops: Animation.Infinite
-                                        onRunningChanged: if (!running) parent.opacity = 1
+                                        onRunningChanged: if (!running) addBtn.opacity = 1
                                         NumberAnimation { from: 1; to: 0.6; duration: 500; easing.type: Easing.InOutSine }
                                         NumberAnimation { from: 0.6; to: 1; duration: 500; easing.type: Easing.InOutSine }
                                     }

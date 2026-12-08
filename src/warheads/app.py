@@ -69,6 +69,10 @@ HOLD = {"aim_left": "left", "aim_right": "right", "power_up": "up", "power_down"
         "drive_left": "drive_left", "drive_right": "drive_right"}   # key-held actions -> Controls
 
 
+MENU_KEYS = {Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space,
+             Qt.Key_Backspace, Qt.Key_Delete}
+
+
 def key_name(code):
     names = {Qt.Key_Return: "Enter", Qt.Key_Enter: "Keypad Enter", Qt.Key_Backtab: "Shift+Tab",
              Qt.Key_Space: "Space"}
@@ -412,8 +416,8 @@ class GameView(QQuickPaintedItem):
         self.setOption("keys", g.DEFAULT_KEYS)
 
     def _capture(self, k):
-        if k in g.MODIFIER_KEYS:
-            return                        # wait for a real key
+        if k in g.MODIFIER_KEYS or not 0 < k < g.KEY_LIMIT:
+            return                        # wait for a real key (Key_unknown is 0x01FFFFFF)
         if k == Qt.Key_Escape:
             self._capturing = ""
         elif k in g.RESERVED_KEYS:
@@ -496,6 +500,9 @@ class GameView(QQuickPaintedItem):
                 self._capture(k)
             return
         rep = e.isAutoRepeat()
+        if self._menu_open and k in MENU_KEYS:
+            self._menu_key(k, rep)      # navigation wins over whatever these keys are bound to
+            return
         action = self.key_map.get(k)
         if k == Qt.Key_Escape or action == "menu":
             if rep:
