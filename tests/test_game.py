@@ -50,7 +50,7 @@ class TerrainTest(unittest.TestCase):
     def test_settings_are_validated(self):
         s = g.clean_settings({"pixel": 7, "difficulty": "ace", "volume": 300, "ghost": "yes", "x": 1})
         self.assertEqual(s["pixel"], 1)
-        self.assertEqual(s["difficulty"], "ace")
+        self.assertEqual(s["players"][1]["kind"], "ace")      # 0.1 CPU skill carries over
         self.assertEqual(s["volume"], 100)
         self.assertIs(s["ghost"], True)
         self.assertNotIn("x", s)
@@ -66,12 +66,22 @@ class TerrainTest(unittest.TestCase):
         self.assertEqual(bad["mute"], [ord("M")])          # invalid entry -> default
         moved = g.bind_key(keys, "fire", ord("A"))
         self.assertIn(ord("A"), moved["fire"])
-        self.assertNotIn(ord("A"), moved["drive_left"])    # a key does only one thing
+        self.assertNotIn(ord("A"), moved["p1_left"])       # a key does only one thing
         self.assertEqual(g.bind_key(keys, "fire", ord("3")), keys)          # weapon keys stay
         many = keys
         for c in "FGHJK":
             many = g.bind_key(many, "fire", ord(c))
         self.assertEqual(len(many["fire"]), g.MAX_KEYS)
+        old = g.clean_keys({"drive_left": [ord("Z")], "drive_right": [ord("X")]})   # 0.1 config
+        self.assertEqual((old["p1_left"], old["p1_right"]), ([ord("Z")], [ord("X")]))
+        self.assertEqual(g.clean_keys({})["p2_left"], [ord("J")])
+
+    def test_players_are_validated(self):
+        ps = g.clean_players([{"name": "\x00Evil\nName that is long", "kind": "human"},
+                              {"kind": "off"}, {"kind": "god"}, "x"])
+        self.assertEqual(ps[0]["name"], "EvilName t")         # printable, at most 10 chars
+        self.assertEqual(sum(p["kind"] != "off" for p in ps), 2)   # never fewer than two
+        self.assertEqual(len(g.clean_players(None)), g.MAX_PLAYERS)
 
 
 class DriveTest(unittest.TestCase):
@@ -272,13 +282,129 @@ class CpuTest(unittest.TestCase):
     def test_demo_round_finishes(self):
         for s, terrain in ((2, "hills"), (3, "insane")):
             gm = g.Game(3000, 1500, random.Random(3), demo=True,
-                        settings={"pixel": s, "terrain": terrain, "difficulty": "hard"})
+                        settings={"pixel": s, "terrain": terrain})
             for _ in range(60 * 900):
                 gm.update(g.DT)
                 if gm.state == "over":
                     break
             self.assertEqual(gm.state, "over", terrain)
             self.assertTrue(gm.message)
+
+
+    def test_four_cpus_finish_a_match_round(self):
+        players = [{"name": f"C{i}", "kind": k} for i, k in enumerate(("rookie", "normal", "hard", "ace"))]
+        gm = g.Game(3000, 1500, random.Random(5), settings={"players": players, "pixel": 2})
+        self.assertEqual(len(gm.tanks), 4)
+        xs = sorted(t.x for t in gm.tanks)
+        self.assertGreater(min(b - a for a, b in zip(xs, xs[1:])), gm.world.half * 4)   # room between
+        turns = set()
+        for _ in range(60 * 1200):
+            if gm.state == "aim":
+                turns.add(gm.turn)
+                self.assertTrue(gm.active.alive)                  # dead tanks are skipped
+            gm.update(g.DT)
+            if gm.state == "over":
+                break
+        self.assertEqual(gm.state, "over")
+        self.assertGreaterEqual(len(turns), 3)
+        self.assertLessEqual(sum(t.alive for t in gm.tanks), 1)
+        gm.score_round_and_restart()
+        self.assertEqual(sum(gm.score), 1 if gm.message != "DRAW!" else 0)
+
+
+class MultiTest(unittest.TestCase):
+    def game(self, n=3, kinds=None):
+        kinds = kinds or ["human"] * n
+        players = [{"name": f"P{i + 1}", "kind": k} for i, k in enumerate(kinds)]
+        gm = g.Game(1200, 600, random.Random(1), settings={"players": players})
+        gm.world = wd = flat_world(600, 300, 60)
+        for i, t in enumerate(gm.tanks):
+            t.x, t.y, t.angle = 100 + 150 * i, 60, 0
+        gm.turn = 0
+        gm.start_turn()
+        return gm, wd
+
+    def test_laser_goes_through_tanks_not_ground(self):
+        gm, wd = self.game(4)
+        a, b, c, d = gm.tanks
+        c.y = 64                                   # higher, but the beam still crosses its hull
+        d.y = round(60 + wd.pivot) + 3             # beam passes ~3 px under it: graze
+        a.weapon = g.LASER
+        gm.round_no = 4
+        gm.fire()
+        self.assertEqual((b.hp, c.hp, d.hp), (40, 40, 70))    # 60 hit, 60 hit, 30 graze
+        self.assertEqual(wd.surface(300), 60)                 # no crater anywhere
+        self.assertEqual(a.ammo[g.LASER], 0)
+        gm2, wd2 = self.game(2)
+        wd2.mat[60:80, 170:175] = g.DIRT                      # wall between them
+        gm2.round_no = 4
+        gm2.tanks[0].weapon = g.LASER
+        gm2.fire()
+        self.assertEqual(gm2.tanks[1].hp, 100)
+
+    def test_dodge_spends_next_turns_fuel(self):
+        gm, wd = self.game(2)
+        a, b = gm.tanks
+        full = g.S_FUEL
+        a.angle, a.power = 60, 40
+        gm.fire()
+        ctl = g.Controls()
+        ctl.press("p2_right")
+        ctl.press("drive_left")                    # P1 is shooting: its keys do nothing now
+        x0, ax = b.x, a.x
+        for _ in range(30):
+            gm.update(g.DT, ctl)
+        self.assertGreater(b.x, x0)
+        self.assertEqual(a.x, ax)
+        spent = b.dodged
+        self.assertGreater(spent, 0)
+        while gm.state != "aim" or gm.active is not b:
+            gm.update(g.DT)
+        self.assertAlmostEqual(b.fuel, full - spent)          # this turn is short by what was dodged
+        self.assertEqual(b.dodged, 0)
+        b.fuel = 5                                 # b drove in its own turn, then shoots
+        gm.fire()
+        while gm.state != "aim" or gm.active is not a:
+            gm.update(g.DT)
+        gm.fire()
+        while gm.state != "aim" or gm.active is not b:
+            gm.update(g.DT)
+        self.assertEqual(b.fuel, full)                        # no dodging: full tank again
+
+    def test_no_dodging_without_a_shot_in_the_air(self):
+        gm, wd = self.game(2)
+        ctl = g.Controls()
+        ctl.press("p2_left")
+        x0 = gm.tanks[1].x
+        for _ in range(30):
+            gm.update(g.DT, ctl)
+        self.assertEqual(gm.tanks[1].x, x0)
+
+    def test_cpu_dodges_sometimes(self):
+        moved = 0
+        for seed in range(12):
+            gm, wd = self.game(2, ["human", "ace"])
+            gm.rng = random.Random(seed)
+            a, b = gm.tanks
+            a.angle, a.power = g.best_shot(wd, a, b, gm.wind, gm.tanks)[:2]
+            x0 = b.x
+            gm.fire()
+            while gm.projectiles:
+                gm.update(g.DT)
+            moved += b.x != x0
+        self.assertGreaterEqual(moved, 6)                     # ace reacts most of the time
+
+    def test_turns_skip_the_dead(self):
+        gm, wd = self.game(3)
+        gm.tanks[1].hp = 0
+        gm.state = "flying"
+        gm._end_turn()
+        self.assertEqual(gm.turn, 2)
+        self.assertEqual(gm.banner, "P3, your turn")
+        gm.tanks[0].hp = 0
+        gm._end_turn()
+        self.assertEqual(gm.state, "over")
+        self.assertEqual(gm.winner, 2)
 
 
 if __name__ == "__main__":

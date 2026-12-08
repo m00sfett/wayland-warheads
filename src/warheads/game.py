@@ -6,7 +6,7 @@ given in screen pixels and converted per world.
 """
 import math
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -30,24 +30,31 @@ MAX_PARTICLES = 1800
 # Key bindings use Qt key codes (plain ints, so this module stays Qt-free).
 K_ESC, K_TAB, K_BACKTAB, K_RETURN, K_ENTER = 0x01000000, 0x01000001, 0x01000002, 0x01000004, 0x01000005
 K_LEFT, K_UP, K_RIGHT, K_DOWN = 0x01000012, 0x01000013, 0x01000014, 0x01000015
+MAX_PLAYERS = 4
 KEY_ACTIONS = (("aim_left", "Aim left"), ("aim_right", "Aim right"), ("power_up", "Power up"),
-               ("power_down", "Power down"), ("drive_left", "Drive left"), ("drive_right", "Drive right"),
-               ("fire", "Fire"), ("next_weapon", "Next weapon"), ("prev_weapon", "Previous weapon"),
+               ("power_down", "Power down"), ("fire", "Fire"), ("next_weapon", "Next weapon"),
+               ("prev_weapon", "Previous weapon"),
+               *((f"p{n}_{d}", f"P{n} drive {d}") for n in range(1, MAX_PLAYERS + 1) for d in ("left", "right")),
                ("menu", "Options"), ("mute", "Mute"), ("new_round", "New round"), ("quit", "Quit"))
+# P1 drives with A/D; the others need their own pair to dodge while someone else is shooting
+DRIVE_KEYS = {1: "AD", 2: "JL", 3: "FH", 4: ",."}
 DEFAULT_KEYS = {"aim_left": [K_LEFT], "aim_right": [K_RIGHT], "power_up": [K_UP], "power_down": [K_DOWN],
-                "drive_left": [ord("A")], "drive_right": [ord("D")], "fire": [ord(" "), K_RETURN, K_ENTER],
-                "next_weapon": [K_TAB], "prev_weapon": [K_BACKTAB], "menu": [ord("O")], "mute": [ord("M")],
-                "new_round": [ord("N")], "quit": [ord("Q")]}
+                "fire": [ord(" "), K_RETURN, K_ENTER], "next_weapon": [K_TAB], "prev_weapon": [K_BACKTAB],
+                **{f"p{n}_{d}": [ord(ks[i])] for n, ks in DRIVE_KEYS.items() for i, d in enumerate(("left", "right"))},
+                "menu": [ord("O")], "mute": [ord("M")], "new_round": [ord("N")], "quit": [ord("Q")]}
 MAX_KEYS = 4
-# Esc always opens the menu and 1-7 pick weapons; modifiers (Shift = fine/fast aim) can't be bound
-RESERVED_KEYS = {K_ESC} | {ord(str(i)) for i in range(1, 8)}
+# Esc always opens the menu and 1-8 pick weapons; modifiers (Shift = fine/fast aim) can't be bound
+RESERVED_KEYS = {K_ESC} | {ord(str(i)) for i in range(1, 9)}
 MODIFIER_KEYS = {0x01000020, 0x01000021, 0x01000022, 0x01000023, 0x01000024, 0x01001103}
 
 
 def clean_keys(raw):
     """Validate key bindings; an action with no valid keys falls back to its defaults."""
     out, used = {}, set()
-    raw = raw if isinstance(raw, dict) else {}
+    raw = dict(raw) if isinstance(raw, dict) else {}
+    for d in ("left", "right"):        # 0.1 had one drive pair
+        if f"drive_{d}" in raw and f"p1_{d}" not in raw:
+            raw[f"p1_{d}"] = raw[f"drive_{d}"]
     for action, _ in KEY_ACTIONS:
         keys = []
         vals = raw.get(action)
@@ -72,11 +79,16 @@ def bind_key(keys, action, key):
     return new
 
 
-DEFAULTS = {"difficulty": "normal", "terrain": "hills", "pixel": 1, "unlock": "rounds",
+LEVELS = ["rookie", "normal", "hard", "veteran", "ace"]
+KINDS = ["human"] + LEVELS + ["off"]
+DEFAULT_PLAYERS = [{"name": "YOU", "kind": "human"}, {"name": "CPU", "kind": "normal"},
+                   {"name": "CPU 3", "kind": "off"}, {"name": "CPU 4", "kind": "off"}]
+COLORS = (0xFF5CE65C, 0xFFF05050, 0xFF58A8FF, 0xFFE8C440)
+NAME_LEN = 10
+DEFAULTS = {"players": DEFAULT_PLAYERS, "terrain": "hills", "pixel": 1, "unlock": "rounds",
             "edges": "vanish", "ghost": True, "effects": "full", "volume": 70, "mute": False,
             "keys": DEFAULT_KEYS}
-CHOICES = {"difficulty": ["rookie", "normal", "hard", "veteran", "ace"],
-           "terrain": ["flat", "hills", "mountains", "insane"],
+CHOICES = {"terrain": ["flat", "hills", "mountains", "insane"],
            "pixel": [1, 2, 3],
            "unlock": ["rounds", "wins", "all"],
            "edges": ["vanish", "bounce", "wrap"],
@@ -89,14 +101,39 @@ AIM = {"rookie": (1.8, 0.92, 0.75), "normal": (1.0, 0.72, 0.22), "hard": (0.5, 0
        "veteran": (0.3, 0.6, 0.07), "ace": (0.17, 0.55, 0.05)}
 
 
+def clean_name(v, fallback):
+    name = "".join(c for c in v if c.isprintable()).strip()[:NAME_LEN] if isinstance(v, str) else ""
+    return name or fallback
+
+
+def clean_players(raw, difficulty=None):
+    """Four player slots; at least two are always in play."""
+    raw = raw if isinstance(raw, list) else []
+    out = []
+    for i, d in enumerate(DEFAULT_PLAYERS):
+        p = raw[i] if i < len(raw) and isinstance(raw[i], dict) else {}
+        kind = p.get("kind")
+        if kind not in KINDS:
+            kind = difficulty if i == 1 and difficulty in LEVELS else d["kind"]
+        out.append({"name": clean_name(p.get("name"), d["name"]), "kind": kind})
+    for p in out:
+        if sum(q["kind"] != "off" for q in out) >= 2:
+            break
+        if p["kind"] == "off":
+            p["kind"] = "normal"
+    return out
+
+
 def clean_settings(raw):
     """Validate settings from an untrusted source (config file); unknown keys are dropped."""
     out = dict(DEFAULTS)
-    out["keys"] = clean_keys(raw.get("keys") if isinstance(raw, dict) else None)
+    raw_d = raw if isinstance(raw, dict) else {}
+    out["keys"] = clean_keys(raw_d.get("keys"))
+    out["players"] = clean_players(raw_d.get("players"), raw_d.get("difficulty"))   # 0.1: one CPU skill
     if not isinstance(raw, dict):
         return out
     for k, v in raw.items():
-        if k == "keys":
+        if k in ("keys", "players"):
             continue
         if k == "volume":
             if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -115,7 +152,7 @@ class Weapon:
     spread: float = 0.0      # degrees between sub-shells
     ammo: int = -1           # per round, -1 = unlimited
     unlock: int = 1          # round from which it is available
-    kind: str = "shell"      # shell | mini | quake | nuke
+    kind: str = "shell"      # shell | mini | quake | laser | nuke
     quake: tuple = ()        # (width or 0 = whole field, depth, drop), screen px
     shake: float = 2.0       # screen px
 
@@ -127,10 +164,16 @@ WEAPONS = (
     Weapon("Big Bertha", 28, 60, ammo=2, unlock=2, shake=5),
     Weapon("Quake", 11, 8, ammo=2, unlock=3, kind="quake", quake=(560, 170, 60), shake=8),
     Weapon("Quake L", 14, 8, ammo=1, unlock=6, kind="quake", quake=(0, 260, 95), shake=12),
+    Weapon("Laser", 0, 60, ammo=1, unlock=4, kind="laser", shake=1),
     Weapon("Nuke", 190, 115, ammo=1, unlock=6, kind="nuke", shake=16),
 )
-MINI, SHELL, TRIPLE, BERTHA, QUAKE, QUAKE_L, NUKE = range(len(WEAPONS))
+MINI, SHELL, TRIPLE, BERTHA, QUAKE, QUAKE_L, LASER, NUKE = range(len(WEAPONS))
 NUKE_LEN = 4.5
+LASER_GRAZE = 6.0        # screen px beside the hull that still count as a graze
+LASER_GRAZE_DMG = 30
+# CPU dodging per level: (chance to react to a shot coming its way, reaction time in s)
+DODGE = {"rookie": (0.1, 0.9), "normal": (0.3, 0.6), "hard": (0.5, 0.45), "veteran": (0.7, 0.3),
+         "ace": (0.85, 0.2)}
 
 
 @dataclass
@@ -140,14 +183,18 @@ class Tank:
     angle: float
     color: int
     cpu: bool = False
+    level: str = "normal"    # CPU skill
+    slot: int = 1            # player slot 1-4: picks the drive keys
     y: float = 0.0
     hp: float = 100.0
     power: float = 60.0
     fuel: float = 0.0
+    dodged: float = 0.0      # fuel spent dodging since the last own turn
     weapon: int = 1
     vy: float = 0.0
     fall_from: float | None = None
     shots: int = 0
+    ranged: dict = field(default_factory=dict)   # CPU: shots fired at each target (slot)
     ammo: list = field(default_factory=lambda: [w.ammo for w in WEAPONS])
     ghosts: list = field(default_factory=list)   # trails of the last volley
     ghost_wind: float = 0.0                      # wind when that volley was fired
@@ -196,6 +243,8 @@ class Effect:
     blocking: bool = True
     style: str = ""           # weapon kind for blasts
     speed: float = 0.0        # quake wave speed, game px/s
+    x2: float = 0.0           # laser end point
+    y2: float = 0.0
 
 
 def generate_heights(w, h, terrain, rng):
@@ -332,6 +381,32 @@ class World:
                 return proj.x, proj.y
         return None
 
+    def beam(self, tank, angle, tanks):
+        """Laser from the muzzle in a straight line until the ground or the screen edge.
+        Returns (start, end, [(tank, distance to its hull in game px)]) for the other live tanks."""
+        mx, my = self.muzzle(tank, angle)
+        a = math.radians(angle)
+        d = np.arange(0, 2 * (self.w + self.h), 0.5)
+        xs, ys = mx + d * math.cos(a), my + d * math.sin(a)
+        inside = (xs >= 0) & (xs < self.w) & (ys < self.h)
+        n = int(np.argmin(inside)) if not inside.all() else len(d)
+        xs, ys = xs[:n], ys[:n]
+        xi, yi = xs.astype(int), ys.astype(int)
+        hit = (yi < 0) | (self.mat[np.clip(yi, 0, self.h - 1), xi] != AIR)
+        if hit.any():
+            n = int(np.argmax(hit))
+            xs, ys = xs[:n + 1], ys[:n + 1]
+        if not len(xs):
+            return (mx, my), (mx, my), []
+        out = []
+        for t in tanks:
+            if t is tank or not t.alive:
+                continue
+            dx = np.maximum(np.abs(xs - t.x) - self.half, 0)
+            dy = np.maximum(np.abs(ys - (t.y + self.th / 2)) - self.th / 2, 0)
+            out.append((t, float(np.hypot(dx, dy).min())))
+        return (mx, my), (float(xs[-1]), float(ys[-1])), out
+
     # --- terrain changes ------------------------------------------------
     def crater(self, cx, cy, r, scorch=0.0):
         x0, x1 = max(0, int(cx - r - 1)), min(self.w, int(cx + r + 2))
@@ -463,17 +538,25 @@ class Game:
         self.rng = rng or random.Random()
         self.demo = demo
         self.opts = clean_settings(settings or {})
-        self.score = [0, 0]
-        self.round_no = 0
         self.events = []     # (name, value) sound cues for the frontend, drained by it
         self.driving = False
-        self.new_round()
+        self.new_match()
 
     # --- setup -------------------------------------------------------
     def new_match(self):
-        self.score = [0, 0]
+        """Player setup changes take effect here, not mid-match."""
+        if self.demo:
+            self.lineup = [(1, "CPU 1", "normal"), (2, "CPU 2", "normal")]
+        else:
+            self.lineup = [(i + 1, p["name"], p["kind"]) for i, p in enumerate(self.opts["players"])
+                           if p["kind"] != "off"]
+        self.score = [0] * len(self.lineup)
         self.round_no = 0
         self.new_round()
+
+    @property
+    def humans(self):
+        return sum(not t.cpu for t in self.tanks)
 
     def new_round(self):
         r = self.rng
@@ -482,10 +565,17 @@ class Game:
         self.round_opts = {"terrain": self.opts["terrain"], "pixel": s}
         self.world = wd = World(self.sw // s, self.sh // s, s, self.opts["edges"])
         wd.fill(generate_heights(wd.w, wd.h, self.opts["terrain"], r))
-        xs = [r.uniform(0.06, 0.3) * wd.w, r.uniform(0.7, 0.94) * wd.w]
-        names = ("CPU 1", "CPU 2") if self.demo else ("YOU", "CPU")
-        self.tanks = [Tank(names[0], xs[0], 45, 0xFF5CE65C, cpu=self.demo),
-                      Tank(names[1], xs[1], 135, 0xFFF05050, cpu=True)]
+        n = len(self.lineup)
+        order = list(range(n))
+        if n > 2:
+            r.shuffle(order)      # with two, player 1 keeps the left side as before
+        seg = 0.88 / n
+        self.tanks = []
+        for k, (slot, name, kind) in enumerate(self.lineup):
+            x = (0.06 + (order[k] + r.uniform(0.2, 0.8)) * seg) * wd.w
+            self.tanks.append(Tank(name, x, 45 if x < wd.w / 2 else 135, COLORS[(slot - 1) % len(COLORS)],
+                                   cpu=kind != "human", level=kind if kind in LEVELS else "normal", slot=slot,
+                                   fuel=S_FUEL / s))
         for t in self.tanks:
             i, pad = int(t.x), wd.half + 3
             top = int(np.mean([wd.surface(c) for c in range(i - pad, i + pad + 1)]))
@@ -506,8 +596,10 @@ class Game:
         self.projectiles, self.effects, self.particles, self.timers = [], [], [], []
         self.collapse = None
         self.quakes = []
-        self.turn = r.randrange(2)
+        self.dodges = {}
+        self.turn = r.randrange(n)
         self.message = ""
+        self.banner, self.banner_t = "", 0.0
         self.winner = None
         self.timer = 0.0
         self.start_turn()
@@ -518,7 +610,12 @@ class Game:
 
     @property
     def other(self):
-        return self.tanks[1 - self.turn]
+        """The CPU's current target, or for a human the next live opponent."""
+        foes = [t for t in self.tanks if t is not self.active and t.alive] or \
+            [t for t in self.tanks if t is not self.active]
+        if self.cpu_plan is not None and self.cpu_plan[3] in foes:
+            return self.cpu_plan[3]
+        return min(foes, key=lambda t: (self.tanks.index(t) - self.turn) % len(self.tanks))
 
     def unlocked(self, tank, i):
         w, mode = WEAPONS[i], self.opts["unlock"]
@@ -533,27 +630,52 @@ class Game:
 
     def start_turn(self):
         t = self.active
-        t.fuel = S_FUEL / self.world.scale
+        t.fuel = max(0.0, S_FUEL / self.world.scale - t.dodged)   # dodging ate into this turn
+        t.dodged = 0.0
         if not self.usable(t, t.weapon):
             t.weapon = 1
         self.state = "aim"
         self.cpu_plan = None
+        self.dodges = {}
         self.timer = 0.7
         if t.cpu:
-            self.cpu_plan = self.plan_cpu_shot(t, self.other)
+            self.cpu_plan = self.plan_cpu_shot(t)
+        elif self.humans > 1:
+            self.banner, self.banner_t = f"{t.name}, your turn", 1.6
 
-    def plan_cpu_shot(self, me, enemy):
-        r, level = self.rng, self.opts["difficulty"]
+    def pick_target(self, me):
+        foes = [t for t in self.tanks if t is not me and t.alive]
+        smart = me.level in ("veteran", "ace")
+        foes.sort(key=lambda e: abs(e.x - me.x) * self.world.scale / self.sw + (e.hp / 100 if smart else 0))
+        if len(foes) > 1 and self.rng.random() < 0.25:
+            return foes[1]
+        return foes[0]
+
+    def laser_angle(self, me, enemy):
+        """Barrel angle that lines the laser up with `enemy`, or None without a clear line."""
+        dx = enemy.x - me.x
+        dy = enemy.y + self.world.th / 2 - (me.y + self.world.pivot)
+        a = min(180.0, max(0.0, math.degrees(math.atan2(dy, dx))))
+        _, _, hits = self.world.beam(me, a, self.tanks)
+        return a if any(t is enemy and d == 0 for t, d in hits) else None
+
+    def plan_cpu_shot(self, me, enemy=None):
+        r, level = self.rng, me.level
+        enemy = enemy or self.pick_target(me)
         smart = level in ("veteran", "ace")
+        ranged = me.ranged.get(enemy.slot, 0)
         lead = me.hp - enemy.hp
         dist = abs(me.x - enemy.x) * self.world.scale
         options = []
+        laser = self.laser_angle(me, enemy) if self.usable(me, LASER) else None
         # the nuke only once it has ranged in, so it can't erase you on its first turn
-        if self.usable(me, NUKE) and me.shots >= 1 and dist > 520 and r.random() < (0.4 if smart else 0.25):
+        if self.usable(me, NUKE) and ranged >= 1 and dist > 520 and r.random() < (0.4 if smart else 0.25):
             options.append(NUKE)
+        if laser is not None and r.random() < (0.6 if smart else 0.35):
+            options.append(LASER)
         if self.usable(me, QUAKE_L) and lead > 25 and r.random() < 0.5:
             options.append(QUAKE_L)
-        if smart and me.shots >= 1 and r.random() < 0.5:
+        if smart and ranged >= 1 and r.random() < 0.5:
             options.append(MINI)
         if self.usable(me, QUAKE) and lead > 10 and dist > WEAPONS[QUAKE].quake[0] * 0.75 and r.random() < 0.3:
             options.append(QUAKE)
@@ -562,12 +684,16 @@ class Game:
         if self.usable(me, TRIPLE) and r.random() < 0.2:
             options.append(TRIPLE)
         weapon = options[0] if options else SHELL
-        a, p, _ = best_shot(self.world, me, enemy, self.wind, self.tanks, WEAPONS[weapon])
         start, decay, floor = AIM.get(level, AIM["normal"])
-        s = max(floor, start * decay ** me.shots)
-        a = min(175, max(5, a + r.gauss(0, 3.5 * s)))
-        p = min(100, max(10, p + r.gauss(0, 6 * s)))
-        return a, p, weapon
+        s = max(floor, start * decay ** ranged)
+        if weapon == LASER:
+            a, p = laser, me.power
+        else:
+            a, p, _ = best_shot(self.world, me, enemy, self.wind, self.tanks, WEAPONS[weapon])
+            p = min(100, max(10, p + r.gauss(0, 6 * s)))
+        lo = 0 if weapon == LASER else 5
+        a = min(180 - lo, max(lo, a + r.gauss(0, 3.5 * s)))
+        return a, p, weapon, enemy
 
     # --- player actions ---------------------------------------------
     def select_weapon(self, i):
@@ -593,8 +719,16 @@ class Game:
         if t.ammo[t.weapon] > 0:
             t.ammo[t.weapon] -= 1
         t.shots += 1
+        if t.cpu and self.cpu_plan is not None:
+            slot = self.cpu_plan[3].slot
+            t.ranged[slot] = t.ranged.get(slot, 0) + 1
         t.ghosts = []
         t.ghost_wind = self.wind
+        self.events.append(("fire", t.weapon))
+        self.state = "flying"
+        if w.kind == "laser":
+            self._laser(t)
+            return
         offs = [(i - (w.count - 1) / 2) * w.spread for i in range(w.count)]
         self.projectiles = [self.world.launch(t, weapon=w, spread=o) for o in offs]
         mx, my = self.world.muzzle(t)
@@ -602,12 +736,68 @@ class Game:
         for _ in range(8):
             self._particle(mx, my, self.rng.uniform(-12, 12), self.rng.uniform(4, 22), 1.2,
                            0xFF9A9A9A, "smoke", self.rng.uniform(4, 9))
-        self.events.append(("fire", t.weapon))
-        self.state = "flying"
+        self._plan_dodges()
 
-    def drive(self, direction, dt):
-        t, wd = self.active, self.world
-        if self.state != "aim" or t.fuel <= 0 or t.fall_from is not None or not direction:
+    def _laser(self, t):
+        wd = self.world
+        (x0, y0), (x1, y1), hits = wd.beam(t, t.angle, self.tanks)
+        t.ghosts = [[(x0, y0), (x1, y1)]]
+        self.effects.append(Effect("laser", x0, y0, 0, 0.7, shake=WEAPONS[LASER].shake, x2=x1, y2=y1))
+        for _ in range(14):      # sparks where the beam ends; the ground itself takes no damage
+            a = self.rng.uniform(0, math.pi)
+            v = self.rng.uniform(20, 90) / wd.scale
+            self._particle(x1, y1, v * math.cos(a), v * math.sin(a), 0.5,
+                           self.rng.choice((0xFFFFFFFF, 0xFFFF9AF0, 0xFFFF4FD8)), "spark", 1)
+        graze = LASER_GRAZE / wd.scale
+        for victim, d in hits:   # it goes through tanks: everyone on the line takes the damage
+            if d == 0:
+                self.hurt(victim, WEAPONS[LASER].damage)
+            elif d <= graze:
+                self.hurt(victim, LASER_GRAZE_DMG)
+        self.events.append(("laser", 1.0))
+
+    def _plan_dodges(self):
+        """CPU tanks see the shot coming and may drive out of the way, depending on their level."""
+        wd = self.world
+        for o in self.tanks:
+            if not o.cpu or o is self.active or not o.alive or o.fuel <= 0:
+                continue
+            chance, react = DODGE.get(o.level, DODGE["normal"])
+            danger = None
+            for p in self.projectiles:
+                imp = wd.fly(replace(p, trail=[]), self.wind, self.tanks)
+                if imp is None:
+                    continue
+                w = p.weapon
+                reach = (w.quake[0] / 2 if w.kind == "quake" and w.quake[0] else w.radius) / wd.scale + wd.half + 4
+                if w.kind == "quake" and not w.quake[0]:
+                    continue      # nowhere to hide
+                if abs(imp[0] - o.x) < reach and (danger is None or abs(imp[0] - o.x) < abs(danger[0] - o.x)):
+                    danger = (imp[0], reach)
+            if danger is None or self.rng.random() >= chance:
+                continue
+            away = 1 if o.x >= danger[0] else -1
+            if not wd.half + 2 < o.x + away * danger[1] < wd.w - wd.half - 2:
+                away = -away      # backed against the edge: run the other way
+            self.dodges[id(o)] = {"dir": away, "wait": react, "x": danger[0], "reach": danger[1]}
+
+    def _cpu_dodge(self, o, dt):
+        d = self.dodges.get(id(o))
+        if d is None:
+            return 0
+        d["wait"] -= dt
+        if d["wait"] > 0:
+            return 0
+        if abs(o.x - d["x"]) >= d["reach"]:
+            del self.dodges[id(o)]
+            return 0
+        return d["dir"]
+
+    def drive(self, direction, dt, tank=None, dodge=False):
+        """Drive the active tank in its turn, or (dodge=True) any other tank while a shot is in the air."""
+        t, wd = tank or self.active, self.world
+        if (self.state != "aim" and not dodge) or t.fuel <= 0 or t.fall_from is not None or not direction \
+                or not t.alive:
             return False
         nx = min(wd.w - wd.half - 1, max(wd.half, t.x + direction * S_DRIVE_SPEED / wd.scale * dt))
         if nx == t.x:
@@ -617,7 +807,10 @@ class Game:
             ny = t.y          # rolls over an edge and falls from there
         if not wd.body_free(nx, ny):
             return False      # wall or overhang in the way
-        t.fuel -= abs(nx - t.x) + max(0.0, ny - t.y) * 1.5
+        cost = abs(nx - t.x) + max(0.0, ny - t.y) * 1.5
+        t.fuel -= cost
+        if dodge:
+            t.dodged += cost
         t.x, t.y = nx, ny
         return True
 
@@ -634,7 +827,19 @@ class Game:
                 k = 3 if ctl.fast else 1
                 t.angle = min(180, max(0, t.angle + (ctl.left - ctl.right) * TURN_ANGLE_SPEED * k * dt))
                 t.power = min(100, max(5, t.power + (ctl.up - ctl.down) * TURN_POWER_SPEED * k * dt))
-                self.driving = self.drive(getattr(ctl, "drive", 0), dt)
+                self.driving = self.drive(ctl.drive_of(t.slot) if hasattr(ctl, "drive_of")
+                                          else getattr(ctl, "drive", 0), dt)
+        if self.state == "flying" and self.projectiles:     # dodge window: the shot is in the air
+            for o in self.tanks:
+                if o is t or not o.alive:
+                    continue
+                d = self._cpu_dodge(o, dt) if o.cpu else (ctl.drive_of(o.slot) if hasattr(ctl, "drive_of") else 0)
+                if self.drive(d, dt, tank=o, dodge=True):
+                    self.driving = True
+        if self.banner_t > 0:
+            self.banner_t -= dt
+            if self.banner_t <= 0:
+                self.banner = ""
         for tm in list(self.timers):
             tm[0] -= dt
             if tm[0] <= 0:
@@ -739,7 +944,7 @@ class Game:
     def _cpu_aim(self, t, dt):
         if self.timer > 0 or self.cpu_plan is None:
             return
-        a, p, w = self.cpu_plan
+        a, p, w, _ = self.cpu_plan
         t.weapon = w
         da, dp = a - t.angle, p - t.power
         t.angle += max(-60 * dt, min(60 * dt, da))
@@ -917,8 +1122,9 @@ class Game:
 
     def _end_turn(self):
         alive = [t.alive for t in self.tanks]
-        if all(alive):
-            self.turn ^= 1
+        if sum(alive) >= 2:
+            n = len(self.tanks)
+            self.turn = next(i % n for i in range(self.turn + 1, self.turn + n + 1) if alive[i % n])
             self.wind = min(S_WIND, max(-S_WIND, self.wind + self.rng.uniform(-0.12, 0.12) * S_WIND))
             self.start_turn()
             return
@@ -940,8 +1146,8 @@ class Game:
 
 
 class Controls:
-    """Held keys. The drive direction is the most recently pressed of A/D, so a key whose
-    release got lost (focus change) can't block driving the other way; reset() clears all."""
+    """Held keys. Each player's drive direction is the most recently pressed of their pair, so a key
+    whose release got lost (focus change) can't block driving the other way; reset() clears all."""
     NAMES = ("left", "right", "up", "down", "fast")
 
     def __init__(self):
@@ -950,25 +1156,41 @@ class Controls:
     def reset(self):
         for n in self.NAMES:
             setattr(self, n, False)
-        self._drive = []
+        self._drive = {}
+
+    @staticmethod
+    def _split(name):
+        if name in ("drive_left", "drive_right"):
+            name = "p1_" + name[6:]
+        if name[:1] == "p" and name[1:2].isdigit() and name[2:] in ("_left", "_right"):
+            return int(name[1]), name[3:]
+        return None
 
     def press(self, name):
-        if name in ("drive_left", "drive_right"):
-            if name in self._drive:
-                self._drive.remove(name)
-            self._drive.append(name)
+        d = self._split(name)
+        if d:
+            held = self._drive.setdefault(d[0], [])
+            if d[1] in held:
+                held.remove(d[1])
+            held.append(d[1])
         else:
             setattr(self, name, True)
 
     def release(self, name):
-        if name in ("drive_left", "drive_right"):
-            if name in self._drive:
-                self._drive.remove(name)
+        d = self._split(name)
+        if d:
+            held = self._drive.get(d[0], [])
+            if d[1] in held:
+                held.remove(d[1])
         else:
             setattr(self, name, False)
 
+    def drive_of(self, slot):
+        held = self._drive.get(slot)
+        if not held:
+            return 0
+        return -1 if held[-1] == "left" else 1
+
     @property
     def drive(self):
-        if not self._drive:
-            return 0
-        return -1 if self._drive[-1] == "drive_left" else 1
+        return self.drive_of(1)
