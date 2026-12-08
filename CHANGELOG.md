@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — unreleased
+## 0.4.0 — 2026-12-08
 
 - Driving gets easier: tanks speed up over a fraction of a second and roll out briefly when you let
   go. With a run-up they climb steps up to half a tank high, so they get out of craters; from a
