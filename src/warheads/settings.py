@@ -1,0 +1,75 @@
+"""Players and options, validated from an untrusted source (the config file)."""
+from .controls import DEFAULT_KEYS, clean_keys
+
+
+LEVELS = ["rookie", "normal", "hard", "veteran", "ace"]
+KINDS = ["human"] + LEVELS + ["off"]
+DEFAULT_PLAYERS = [{"name": "YOU", "kind": "human", "team": "A"}, {"name": "CPU", "kind": "normal", "team": "A"},
+                   {"name": "CPU 3", "kind": "off", "team": "B"}, {"name": "CPU 4", "kind": "off", "team": "B"}]
+TEAMS = ("A", "B")
+COLORS = (0xFF5CE65C, 0xFFF05050, 0xFF58A8FF, 0xFFE8C440)
+NAME_LEN = 10
+DEFAULTS = {"players": DEFAULT_PLAYERS, "terrain": "hills", "pixel": 1, "unlock": "rounds",
+            "edges": "vanish", "ghost": True, "effects": "full", "volume": 70, "mute": False,
+            "teams": "off", "snow": "light", "keys": DEFAULT_KEYS}
+CHOICES = {"terrain": ["flat", "hills", "mountains", "insane"],
+           "pixel": [1, 2, 3],
+           "unlock": ["rounds", "wins", "all"],
+           "edges": ["vanish", "bounce", "wrap"],
+           "ghost": [True, False],
+           "effects": ["full", "reduced"],
+           "teams": ["off", "sides", "random"],
+           "snow": ["off", "light", "medium", "heavy"],
+           "mute": [False, True]}
+
+
+def clean_name(v, fallback):
+    name = "".join(c for c in v if c.isprintable()).strip()[:NAME_LEN] if isinstance(v, str) else ""
+    return name or fallback
+
+
+def clean_players(raw, difficulty=None):
+    """Four player slots; at least two are always in play."""
+    raw = raw if isinstance(raw, list) else []
+    out = []
+    for i, d in enumerate(DEFAULT_PLAYERS):
+        p = raw[i] if i < len(raw) and isinstance(raw[i], dict) else {}
+        kind = p.get("kind")
+        if kind not in KINDS:
+            kind = difficulty if i == 1 and difficulty in LEVELS else d["kind"]
+        team = p.get("team") if p.get("team") in TEAMS else d["team"]
+        out.append({"name": clean_name(p.get("name"), d["name"]), "kind": kind, "team": team})
+    for p in out:
+        if sum(q["kind"] != "off" for q in out) >= 2:
+            break
+        if p["kind"] == "off":
+            p["kind"] = "normal"
+    return out
+
+
+def make_lineup(players, teams):
+    """(slot, name, kind, team) of every tank in play. Teams need three tanks and both teams
+    filled; otherwise everyone plays for themselves (team "")."""
+    on = [(i + 1, p["name"], p["kind"], p["team"]) for i, p in enumerate(players) if p["kind"] != "off"]
+    if teams == "off" or len(on) < 3 or len({e[3] for e in on}) < 2:
+        return [e[:3] + ("",) for e in on]
+    return on
+
+
+def clean_settings(raw):
+    """Validate settings from an untrusted source (config file); unknown keys are dropped."""
+    out = dict(DEFAULTS)
+    raw_d = raw if isinstance(raw, dict) else {}
+    out["keys"] = clean_keys(raw_d.get("keys"))
+    out["players"] = clean_players(raw_d.get("players"), raw_d.get("difficulty"))   # 0.1: one CPU skill
+    if not isinstance(raw, dict):
+        return out
+    for k, v in raw.items():
+        if k in ("keys", "players"):
+            continue
+        if k == "volume":
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[k] = int(min(100, max(0, v)))
+        elif k in CHOICES and v in CHOICES[k] and type(v) is type(CHOICES[k][0]):
+            out[k] = v
+    return out
