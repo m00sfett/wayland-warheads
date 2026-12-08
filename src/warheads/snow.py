@@ -260,13 +260,12 @@ class Snow:
                 dug = True
         return dug
 
-    def press(self, x, lim):
-        """Tracks at x flatten the snow under the hull to a third, packed hard; only snow whose top
-        is at or below `lim`, where the tracks actually reach. Returns True if any was pressed."""
+    def press(self, c0, c1, lim):
+        """Tracks rolling onto columns c0..c1-1 flatten their snow to a third, packed hard; only snow
+        whose top is at or below `lim`, where the tracks reach. Returns True if any was pressed."""
         wd = self.gm.world
-        i = int(x)
         pressed = False
-        for c in range(max(0, i - wd.half), min(wd.w, i + wd.half + 1)):
+        for c in range(max(0, c0), min(wd.w, c1)):
             top = wd.surface(c)
             if top <= 0 or top > lim or wd.mat[top - 1, c] not in (SNOW, SLUSH):
                 continue

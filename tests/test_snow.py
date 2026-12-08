@@ -68,8 +68,8 @@ class SnowTest(unittest.TestCase):
         c = int(t.x + wd.half + 3)
         top = wd.surface(c)
         d = sn._depth(c, top)
-        self.assertFalse(sn.press(t.x + wd.half + 3, 0))      # out of reach of the tracks
-        self.assertTrue(sn.press(t.x + wd.half + 3, wd.h))
+        self.assertFalse(sn.press(c, c + 1, 0))      # out of reach of the tracks
+        self.assertTrue(sn.press(c, c + 1, wd.h))
         self.assertLess(wd.surface(c), top)
         self.assertEqual(wd.mat[wd.surface(c) - 1, c], PACKED)
         self.assertLessEqual(sn._depth(c, wd.surface(c)), max(1, d // 3))
@@ -104,6 +104,7 @@ class SnowTest(unittest.TestCase):
             wd.mat[60 + wd.climb:60 + wd.th, 240:] = SNOW      # snow up to the hull top
             t = gm.active
             t.cpu, t.x, t.y, t.fuel, t.angle = False, 240 - wd.half - 1, 60, 1e9, 60   # no run-up
+            gm.other.x = 550
             gm.state = "aim"
             for _ in range(240):
                 gm.drive(1, DT)
@@ -116,6 +117,43 @@ class SnowTest(unittest.TestCase):
         for _ in range(60):
             gm.drive(1, DT)
         self.assertLess(t.x - x0, 60 * 0.5 + 1)
+
+    def test_snow_holds_the_speed_down_at_every_pixel_level(self):
+        for scale in (1, 2, 3):
+            gm = self.game()
+            gm.world = wd = flat_world(w=900, scale=scale)
+            wd.mat[60:63, 100:] = SNOW
+            t = gm.active
+            t.cpu, t.x, t.y, t.fuel, t.angle = False, 60, 60, 1e9, 60
+            gm.other.x = 880
+            gm.state = "aim"
+            for _ in range(120):
+                gm.drive(1, DT)
+            x0 = t.x
+            for _ in range(60):
+                gm.drive(1, DT)
+            self.assertLessEqual((t.x - x0) * scale, 60 * 0.5 + 0.5, scale)
+
+    def test_blocked_tank_leaves_its_own_ground_alone(self):
+        gm, wd, t = self.drift(0)
+        wd.mat[60:62, :] = SNOW
+        wd.mat[60:120, 230:] = DIRT                  # a wall right ahead
+        t.x, t.y = 230 - wd.half - 1, 62
+        before = wd.mat.copy()
+        for _ in range(60):
+            gm.drive(1, DT)
+        self.assertLess(t.x, 230 - wd.half)
+        self.assertTrue((wd.mat[:, :230] == before[:, :230]).all())
+
+    def test_tracks_leave_the_snow_under_another_tank_alone(self):
+        gm, wd, t = self.drift(12)
+        o = gm.other
+        o.x, o.y = 240 + wd.half + 10, 72          # parked on the drift
+        before = wd.mat.copy()
+        for _ in range(120):
+            gm.drive(1, DT)
+        lo, hi = int(o.x) - wd.half, int(o.x) + wd.half + 1
+        self.assertTrue((wd.mat[:, lo:hi] == before[:, lo:hi]).all())
 
     def test_plow_cuts_mirrored_on_mirrored_ground(self):
         cuts = []

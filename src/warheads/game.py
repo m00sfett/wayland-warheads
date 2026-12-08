@@ -230,15 +230,17 @@ class Game(CpuPlayer, Combat):
             if nx == t.x or not self.snow.plow(t, d):     # map edge, or the lowered barrel dug in
                 t.vx = 0.0
                 break
+            # the tracks only work the new ground ahead, never the ground under the hull or another tank
+            front = (int(t.x) + wd.half + 1, int(nx) + wd.half + 1) if d > 0 else \
+                    (int(nx) - wd.half, int(t.x) - wd.half)
+            free = front[0] < front[1] and not any(
+                o is not t and o.alive and abs(int(o.x) - c) <= wd.half for o in self.tanks for c in front)
             hull = int(round(t.y)) + wd.th
-            snowy = self.snow.press(nx, hull)   # tracks push into snow up to the hull top
+            snowy = free and self.snow.press(*front, hull)   # tracks push into snow up to the hull top
             reach = wd.climb + (wd.climb_run - wd.climb) * abs(t.vx) / vmax   # a run-up gets over more
             ny = self._rest(t, nx, reach)
             if not wd.body_free(nx, ny):
-                # snow up to the hull top never blocks: the tracks shove it off the new ground ahead
-                front = (int(t.x) + wd.half + 1, int(nx) + wd.half + 1) if d > 0 else \
-                        (int(nx) - wd.half, int(t.x) - wd.half)
-                if self.snow.dig(*front, hull):
+                if free and self.snow.dig(*front, hull):   # snow up to the hull top never blocks
                     snowy, ny = True, self._rest(t, nx, reach)
                 if not wd.body_free(nx, ny):
                     t.vx = 0.0    # wall, overhang or snow above the hull in the way
@@ -250,7 +252,7 @@ class Game(CpuPlayer, Combat):
                 t.dodged += cost
             if ny - t.y > wd.climb:
                 t.vx *= 0.5   # the bump ate the run-up
-            t.bogged = snowy
+            t.bogged = snowy or (t.bogged and front[0] >= front[1])   # still on the same columns
             if snowy and abs(t.vx) > vmax * SNOW_DRAG:
                 left *= vmax * SNOW_DRAG / abs(t.vx)
                 t.vx = d * vmax * SNOW_DRAG
