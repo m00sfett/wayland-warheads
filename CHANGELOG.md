@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 — 2026-12-09
+
+- License clarified: AGPL-3.0 or, at your option, any later version (README and the Arch package
+  metadata).
+
 ## 0.6.0 — 2026-12-09
 
 - Installation: `make install` puts the game, a `wayland-warheads` command, a menu entry with a Demo
