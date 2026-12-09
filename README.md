@@ -202,5 +202,5 @@ Beta. Releases are published as GitHub pre-releases.
 
 ## License
 
-[GNU Affero General Public License v3.0](LICENSE). The bundled Fira Sans Condensed font is under
-the [SIL Open Font License](assets/fonts/OFL.txt).
+[GNU Affero General Public License v3.0](LICENSE) or, at your option, any later version. The
+bundled Fira Sans Condensed font is under the [SIL Open Font License](assets/fonts/OFL.txt).
