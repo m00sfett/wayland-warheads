@@ -74,7 +74,7 @@ class Game(CpuPlayer, Combat):
             x = xs[k] * wd.w
             t = Tank(name, x, 45 if x < wd.w / 2 else 135, COLORS[(slot - 1) % len(COLORS)],
                      cpu=kind != "human", level=kind if kind in LEVELS else "normal", slot=slot,
-                     team=team, fuel=S_FUEL / s, armor=left.get((slot, name), armor))
+                     team=team, fuel=DRIVE_RANGE[self.drive_rules()[0]] / s, armor=left.get((slot, name), armor))
             for w in given_up:
                 t.ammo[[w2.name for w2 in WEAPONS].index(w)] = 0
             self.tanks.append(t)

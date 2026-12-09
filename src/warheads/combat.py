@@ -146,6 +146,8 @@ class Combat:
         if tgt is None:
             return
         d = abs(x - tgt.x) if x is not None else self.world.w
+        if self.world.edges == "wrap":
+            d = min(d, self.world.w - d)     # across the edge it was close
         o.misses[tgt.slot] = min(d, o.misses.get(tgt.slot, d))
 
     def _intercept(self, o, p):

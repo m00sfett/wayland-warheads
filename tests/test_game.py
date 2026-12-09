@@ -379,6 +379,11 @@ class MultiTest(unittest.TestCase):
         for drive, fuel in (("off", 0), ("short", 40), ("medium", S_FUEL), ("long", 160)):
             gm, wd = self.game(2)
             gm.opts["drive"] = drive
+            gm.new_round()                                    # the round starts with that fuel too
+            self.assertTrue(all(t.fuel == fuel for t in gm.tanks), drive)
+            gm.world = wd
+            for i, t in enumerate(gm.tanks):
+                t.x, t.y, t.angle = 100 + 150 * i, 60, 0
             gm.start_turn()
             self.assertEqual(gm.active.fuel, fuel, drive)
             x0 = gm.active.x
