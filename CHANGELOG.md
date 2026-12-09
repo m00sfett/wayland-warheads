@@ -6,6 +6,7 @@
   plain 100-HP tank but not an armored one or a big story enemy (#25).
 - Laser: 70 damage on a direct hit instead of 60, and three shots per round instead of one, in
   battles and in story mode (#26).
+- Big Bertha: four shots per round instead of two, in battles and in story mode.
 - Ghost trails and the wind label above them take the colour of the tank that fired, so several
   trails on the field can be told apart (#22). The Laser leaves its straight beam as a dashed trail
   in the same way (#27).

@@ -95,6 +95,7 @@ The bigger weapons unlock after a few rounds (by rounds, by wins, or all open; s
 
 - **Mini Shell** does 100 damage with a direct hit. **Shell**, **Triple Shot** and **Big Bertha**
   hit a little harder the faster they land, and a little harder again when they come down steeply.
+  Big Bertha has four shots per round.
 - **Quake** and **Quake L** send a wave through the ground that cracks it and lets it sink;
   everyone on it takes fall damage, you too. They only work where they hit the ground: a Quake on a
   tank does nothing, a Quake L on a tank does 3 damage and no wave.
