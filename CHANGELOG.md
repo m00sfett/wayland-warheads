@@ -105,8 +105,8 @@
 - New weapon: Laser (key 7, one per round, from round 4). It fires dead straight along the barrel,
   ignores wind and gravity, stops at the ground without hurting it and goes through tanks:
   60 damage on a hit, 30 on a graze, for every tank on its line. The Nuke moves to key 8.
-- Wind holds for a whole turn cycle (until every tank has had its turn) and then changes by at most
-  2. The HUD shows the possible range for the next cycle.
+- Wind holds for a whole turn cycle (until every tank has had its turn) and then changes by
+  at most 2. The HUD shows the possible range for the next cycle.
 - The Nuke is armed, not fired: Fire locks angle and power and ends your turn; on your next turn
   you can only launch it, by hand. An armed tank can't drive or dodge and shows a warning, and any
   hit on it sets the nuke off where it stands.
