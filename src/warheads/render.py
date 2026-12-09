@@ -239,6 +239,11 @@ class Painting:
         hpc = body if t.hp > 30 else QColor(255, 176, 56)
         p.setBrush(hpc)
         p.drawRoundedRect(QRectF(cx - bw / 2, top, max(2.0, bw * min(1.0, t.hp / t.max_hp)), 4), 2, 2)
+        if t.armor > 0:  # armor bonus: a steel strip above the health bar
+            p.setBrush(QColor(0, 0, 0, 150))
+            p.drawRoundedRect(QRectF(cx - bw / 2 - 1, top - 5, bw + 2, 4), 2, 2)
+            p.setBrush(QColor(196, 206, 218))
+            p.drawRoundedRect(QRectF(cx - bw / 2, top - 4, bw * min(1.0, t.armor / 100), 2), 1, 1)
         if t.shield:     # interceptors up: faint dome
             r = (wd.half + 10) * s
             pulse = 0.5 + 0.5 * math.sin(self.time * 4)

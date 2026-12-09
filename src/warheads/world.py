@@ -51,6 +51,7 @@ class Tank:
     grip: float = 0.5        # share of top speed left in snow (story: plow blade, snow chains)
     kind: str = "tank"       # tank | bunker | fortress (story enemies that never move)
     max_hp: float = 100.0
+    armor: float = 0.0       # armor bonus: soaks damage before the hit points, kept for the whole match
     bogged: bool = False     # the tracks pressed snow on the last pixel
     stall: float = 0.0       # seconds the drive has pushed into a wall without moving
     heave: bool = False      # story: stalled tracks climb a wall up to the hull height

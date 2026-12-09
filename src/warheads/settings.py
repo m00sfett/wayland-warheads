@@ -15,11 +15,15 @@ STORY_UPGRADES = ("engine", "armor", "tank", "plow")
 STORY_CHAPTERS = 6
 UPGRADE_MAX = 3
 DEFAULT_STORY = {"chapter": 0, "scrap": 0, "up": {k: 0 for k in STORY_UPGRADES}, "shop": False}
+# armor bonus per match: extra hit points, and the weapons given up for it
+ARMOR = {"off": (0, ()), "50nuke": (50, ("Interceptors",)), "50shield": (50, ("Nuke",)),
+         "100": (100, ("Nuke", "Interceptors"))}
 COLORS = (0xFF5CE65C, 0xFFF05050, 0xFF58A8FF, 0xFFE8C440)
 NAME_LEN = 10
 DEFAULTS = {"players": DEFAULT_PLAYERS, "terrain": "hills", "pixel": 1, "unlock": "rounds",
             "edges": "vanish", "ghost": True, "effects": "full", "volume": 70, "mute": False,
             "teams": "off", "snow": "light", "keys": DEFAULT_KEYS, "drive": "medium", "dodge": "turn",
+            "armor": "off",
             "mode": "battle", "story_level": "medium", "story": DEFAULT_STORY}
 CHOICES = {"terrain": ["flat", "hills", "mountains", "insane"],
            "pixel": [1, 2, 3],
@@ -27,6 +31,7 @@ CHOICES = {"terrain": ["flat", "hills", "mountains", "insane"],
            "edges": ["vanish", "bounce", "wrap"],
            "drive": ["off", "short", "medium", "long"],     # how far a tank drives in its turn
            "dodge": ["turn", "off", "short", "medium", "long"],   # dodging: fuel left from the turn, or own budget
+           "armor": list(ARMOR),
            "ghost": [True, False],
            "effects": ["full", "reduced"],
            "teams": ["off", "sides", "random"],

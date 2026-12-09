@@ -25,6 +25,8 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual((s["drive"], s["dodge"]), ("medium", "turn"))     # as before 0.7
         s = clean_settings({"drive": "far", "dodge": "long"})
         self.assertEqual((s["drive"], s["dodge"]), ("medium", "long"))
+        self.assertEqual(clean_settings({"armor": 50})["armor"], "off")
+        self.assertEqual(clean_settings({"armor": "100"})["armor"], "100")
 
     def test_key_bindings(self):
         keys = clean_settings({})["keys"]

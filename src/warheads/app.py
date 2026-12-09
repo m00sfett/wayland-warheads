@@ -63,6 +63,8 @@ LABELS = {
           "unlock": {"rounds": "By rounds", "wins": "By wins", "all": "All open"},
           "edges": {"vanish": "Vanish", "bounce": "Bounce", "wrap": "Wrap"},
           "ghost": {True: "On", False: "Off"},
+          "armor": {"off": "Off", "50nuke": "+50, keep Nuke", "50shield": "+50, keep Intercept",
+                    "100": "+100"},
           "drive": {"off": "Off", "short": "Short", "medium": "Medium", "long": "Long"},
           "dodge": {"turn": "Turn fuel", "off": "Off", "short": "Short", "medium": "Medium", "long": "Long"},
           "effects": {"full": "Full", "reduced": "Reduced"},
@@ -72,7 +74,7 @@ LABELS = {
           "story_level": {"easy": "Easy", "medium": "Medium", "hard": "Hard"}}
 MENU = (("mode", "Mode"), ("story_level", "Story level"), ("players", "Players"), ("teams", "Teams"), ("terrain", "Terrain"), ("pixel", "Pixels"),
         ("unlock", "Unlocks"), ("edges", "Side walls"), ("drive", "Driving"),
-        ("dodge", "Dodging"), ("ghost", "Ghost trail"), ("effects", "Effects"),
+        ("dodge", "Dodging"), ("armor", "Armor"), ("ghost", "Ghost trail"), ("effects", "Effects"),
         ("snow", "Snow"), ("volume", "Volume"),
         ("controls", "Controls"), ("new", "New match"), ("quit", "Quit game"))
 NEXT_ROUND = ("terrain", "pixel")   # options that only take effect with the next round
@@ -232,8 +234,8 @@ class GameView(QQuickPaintedItem, Painting):
             choices = [{"value": v, "text": LABELS[key][v]} for v in CHOICES.get(key, [])] \
                 if key in LABELS else []
             rows.append({"key": key, "label": label, "choices": choices,
-                         "nextRound": key in NEXT_ROUND or key == "teams",
-                         "pendingText": "next match" if key == "teams" else "next round"})
+                         "nextRound": key in NEXT_ROUND or key in ("teams", "armor"),
+                         "pendingText": "next match" if key in ("teams", "armor") else "next round"})
         return rows
     menuModel = Property("QVariantList", _get_menu_model, constant=True)
 
@@ -826,9 +828,11 @@ class GameView(QQuickPaintedItem, Painting):
         pending = [k for k in NEXT_ROUND if self._settings[k] != gm.round_opts[k] and not (story and k == "terrain")]
         if not gm.demo and gm.pending_setup(self._settings["players"], self._settings["teams"]):
             pending.append("teams")
+        if not gm.demo and not story and self._settings["armor"] != gm.match_armor:
+            pending.append("armor")
         thinking = bool(act.cpu and gm.state == "aim" and (gm.timer > 0 or gm.planner) and not gm.message)
         shown = gm.engaged if story else gm.tanks     # story: only the enemies in the fight
-        tanks = [{"name": t.name, "hp": int(t.hp), "max": t.max_hp, "color": QColor.fromRgba(t.color),
+        tanks = [{"name": t.name, "hp": int(t.hp), "armor": int(t.armor), "max": t.max_hp, "color": QColor.fromRgba(t.color),
                   "alive": t.alive,
                   "level": t.role.title() if story else
                   (f"{t.team} · " if t.team else "") + (KIND_LABELS[t.level] if t.cpu else f"P{t.slot}"),
@@ -843,7 +847,7 @@ class GameView(QQuickPaintedItem, Painting):
         tag = f"{gm.scrap} scrap" if story else \
             (f"Team {me.team} · " if me.team else "") + f"{score} win" + ("" if score == 1 else "s")
         hud = {
-            "me": {"name": me.name, "hp": int(me.hp), "color": QColor.fromRgba(me.color),
+            "me": {"name": me.name, "hp": int(me.hp), "armor": int(me.armor), "color": QColor.fromRgba(me.color),
                    "score": score, "team": me.team, "tag": tag},
             "meTurn": me is act and gm.state != "over",
             "tanks": tanks,

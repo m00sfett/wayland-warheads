@@ -10,7 +10,7 @@ import numpy as np
 
 from .combat import Combat
 from .cpu import CpuPlayer
-from .settings import COLORS, LEVELS, clean_settings, make_lineup
+from .settings import ARMOR, COLORS, LEVELS, clean_settings, make_lineup
 from .snow import Snow
 from .weapons import NUKE, WEAPONS
 from .world import AIM_DOWN, AIR, DEEP, S_WIND, SNOWY, WOOD, Tank, World, generate_heights
@@ -47,6 +47,8 @@ class Game(CpuPlayer, Combat):
         else:
             self.lineup = make_lineup(self.opts["players"], self.opts["teams"])
         self.match_teams = self.opts["teams"]     # how teams start, fixed for the match
+        self.match_armor = self.opts["armor"]     # the armor bonus too
+        self.tanks = []                           # no armor carried over from the last match
         self.score = [0] * len(self.lineup)
         self.last_shot = {}
         self.round_no = 0
@@ -66,12 +68,17 @@ class Game(CpuPlayer, Combat):
         wd.fill(generate_heights(wd.w, wd.h, self.opts["terrain"], r))
         n = len(self.lineup)
         xs = self._spots(r)
+        armor, given_up = ARMOR[self.match_armor]
+        left = {(t.slot, t.name): t.armor for t in self.tanks}    # armor lasts the whole match
         self.tanks = []
         for k, (slot, name, kind, team) in enumerate(self.lineup):
             x = xs[k] * wd.w
-            self.tanks.append(Tank(name, x, 45 if x < wd.w / 2 else 135, COLORS[(slot - 1) % len(COLORS)],
-                                   cpu=kind != "human", level=kind if kind in LEVELS else "normal", slot=slot,
-                                   team=team, fuel=S_FUEL / s))
+            t = Tank(name, x, 45 if x < wd.w / 2 else 135, COLORS[(slot - 1) % len(COLORS)],
+                     cpu=kind != "human", level=kind if kind in LEVELS else "normal", slot=slot,
+                     team=team, fuel=S_FUEL / s, armor=left.get((slot, name), armor))
+            for w in given_up:
+                t.ammo[[w2.name for w2 in WEAPONS].index(w)] = 0
+            self.tanks.append(t)
         for t in self.tanks:
             self._level(t)
         self.snow = Snow(self)

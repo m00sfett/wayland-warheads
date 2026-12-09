@@ -111,6 +111,14 @@ blast. The whole flight path stays visible, with a dashed ghost trail of each ta
 that tank's colour, the Laser's straight beam included; the wind label above it has the same colour.
 The HUD shows angle, power and wind of your last shot next to the current values.
 
+### Armor
+
+Options → Armor gives every tank extra hit points for a whole match, at the price of weapons:
++50 with either the Nuke or the Interceptors kept, or +100 without both. Armor takes damage before
+the hit points and does not come back between rounds; the hit points do. A change waits for the
+next match. The HUD shows armor as `+N` next to the hit points, the field as a steel strip above the
+health bar. Story mode has its own armor upgrades instead.
+
 ### Wind
 
 The wind holds until every tank has had its turn, then changes by at most 2. The HUD shows the

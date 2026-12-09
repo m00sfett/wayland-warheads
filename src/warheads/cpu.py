@@ -105,7 +105,7 @@ class CpuPlayer:
         smart = me.level in ("veteran", "ace")
         if smart and any(t.armed for t in foes):
             return next(t for t in foes if t.armed)     # set off the nuke before it flies
-        foes.sort(key=lambda e: abs(e.x - me.x) * self.world.scale / self.sw + (e.hp / 100 if smart else 0))
+        foes.sort(key=lambda e: abs(e.x - me.x) * self.world.scale / self.sw + ((e.hp + e.armor) / 100 if smart else 0))
         if len(foes) > 1 and self.rng.random() < 0.25:
             return foes[1]
         return foes[0]
@@ -136,7 +136,7 @@ class CpuPlayer:
             return me.angle, me.power, SHIELD, enemy
         smart = level in ("veteran", "ace")
         ranged = me.ranged.get(enemy.slot, 0)
-        lead = me.hp - enemy.hp
+        lead = me.hp + me.armor - enemy.hp - enemy.armor
         dist = abs(me.x - enemy.x) * self.world.scale
         options = []
         laser = self.laser_angle(me, enemy) if self.usable(me, LASER) else None
@@ -151,7 +151,7 @@ class CpuPlayer:
             options.append(MINI)
         if self.usable(me, QUAKE) and lead > 10 and dist > WEAPONS[QUAKE].quake[0] * 0.75 and r.random() < 0.3:
             options.append(QUAKE)
-        if self.usable(me, BERTHA) and enemy.hp > 40 and r.random() < 0.35:
+        if self.usable(me, BERTHA) and enemy.hp + enemy.armor > 40 and r.random() < 0.35:
             options.append(BERTHA)
         if self.usable(me, TRIPLE) and r.random() < 0.2:
             options.append(TRIPLE)

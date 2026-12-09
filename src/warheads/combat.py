@@ -250,7 +250,9 @@ class Combat:
         if dmg <= 0 or not t.alive:
             return
         wd = self.world
-        t.hp = max(0, t.hp - dmg)
+        soak = min(t.armor, dmg)       # the armor bonus takes the hit first
+        t.armor -= soak
+        t.hp = max(0, t.hp - (dmg - soak))
         self.snow.shake_off(t)
         if t.armed:      # a hit sets off the armed nuke where it stands
             t.armed = None

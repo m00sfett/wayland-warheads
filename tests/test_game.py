@@ -189,6 +189,37 @@ class WeaponTest(unittest.TestCase):
         gm.new_match()
         self.assertEqual(gm.last_shot, {})
 
+    def test_armor_bonus(self):
+        gm = self.setup(armor="50nuke")
+        t = gm.other
+        self.assertEqual((t.armor, t.ammo[NUKE], t.ammo[SHIELD]), (50, 1, 0))   # keeps the nuke
+        gm.hurt(t, 100)
+        self.assertEqual((t.hp, t.armor), (50, 0))
+        gm.hurt(t, 100)
+        self.assertFalse(t.alive)
+        gm = self.setup(armor="50shield")
+        self.assertEqual((gm.other.ammo[NUKE], gm.other.ammo[SHIELD]), (0, 1))
+        gm = self.setup(armor="100")
+        t = gm.other
+        self.assertEqual((t.armor, t.ammo[NUKE], t.ammo[SHIELD]), (100, 0, 0))
+        gm.hurt(t, 199)
+        self.assertTrue(t.alive)
+        gm.hurt(t, 1)
+        self.assertFalse(t.alive)
+
+    def test_armor_lasts_the_match(self):
+        gm = self.setup(armor="50nuke")
+        key = (gm.other.slot, gm.other.name)
+        gm.hurt(gm.other, 30)
+        gm.new_round()
+        t = next(o for o in gm.tanks if (o.slot, o.name) == key)
+        self.assertEqual((t.hp, t.armor), (100, 20))     # hit points reset, armor does not
+        gm.opts["armor"] = "100"
+        gm.new_round()
+        self.assertEqual(sorted(o.armor for o in gm.tanks), [20, 50])   # a new setting waits for the next match
+        gm.new_match()
+        self.assertTrue(all(o.armor == 100 for o in gm.tanks))
+
     def test_mini_shell_edge_is_weak(self):
         gm = self.setup()
         t = gm.other

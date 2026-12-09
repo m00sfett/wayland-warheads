@@ -37,7 +37,7 @@ Rectangle {
                     font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
                 }
                 Text {
-                    text: win.hud.me ? win.hud.me.hp : ""
+                    text: win.hud.me ? win.hud.me.hp + (win.hud.me.armor > 0 ? " +" + win.hud.me.armor : "") : ""
                     color: win.ink
                     font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
                     font.features: { "tnum": 1 }
@@ -295,7 +295,7 @@ Rectangle {
                         font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
                     }
                     Text {
-                        text: foe.modelData.hp
+                        text: foe.modelData.hp + (foe.modelData.armor > 0 ? " +" + foe.modelData.armor : "")
                         color: win.ink
                         font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
                         font.features: { "tnum": 1 }
