@@ -40,8 +40,8 @@ again.
 Install the requirements with your package manager, then:
 
 ```bash
-make install PREFIX=~/.local     # just for you
-sudo make install                # system-wide, below /usr/local
+make install PREFIX="$HOME/.local"   # just for you
+sudo make install                    # system-wide, below /usr/local
 ```
 
 Both add `wayland-warheads` to `PREFIX/bin` and an entry to the application menu. `make uninstall`

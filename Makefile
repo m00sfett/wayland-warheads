@@ -1,5 +1,5 @@
 # Installs the game below PREFIX. System-wide: sudo make install
-# Per user: make install PREFIX=~/.local   Packages: make install PREFIX=/usr DESTDIR=<root>
+# Per user: make install PREFIX="$HOME/.local"   Packages: make install PREFIX=/usr DESTDIR=<root>
 PREFIX ?= /usr/local
 APPDIR = $(PREFIX)/share/wayland-warheads
 DEST = $(DESTDIR)$(APPDIR)
@@ -17,6 +17,7 @@ install:
 		$(DESTDIR)$(PREFIX)/share/icons/hicolor/256x256/apps/wayland-warheads.png
 	install -d $(DESTDIR)$(PREFIX)/share/applications
 	# Absolute Exec, so the menu entry works even when PREFIX/bin is not on PATH.
+	# shortcut: PREFIX must not contain spaces or "|"; quote the Exec path if that is ever needed.
 	sed 's|^Exec=wayland-warheads|Exec=$(PREFIX)/bin/wayland-warheads|' wayland-warheads.desktop \
 		> $(DESTDIR)$(PREFIX)/share/applications/wayland-warheads.desktop
 	chmod 644 $(DESTDIR)$(PREFIX)/share/applications/wayland-warheads.desktop
