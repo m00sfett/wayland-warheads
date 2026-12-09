@@ -3,7 +3,7 @@ import math
 from dataclasses import replace
 
 from .weapons import BERTHA, LASER, LASER_GRAZE, MINI, NUKE, QUAKE, QUAKE_L, SHELL, SHIELD, TRIPLE, WEAPONS
-from .world import AIM_DOWN
+from .world import AIM_DOWN, S_DRIVE_SPEED
 
 
 # aim noise: (start, decay per shot, floor); angle sd = 3.5*s deg, power sd = 6*s
@@ -14,6 +14,10 @@ SHIELD_CHANCE = {"rookie": 0.2, "normal": 0.5, "hard": 0.7, "veteran": 0.85, "ac
 # CPU dodging per level: (chance to react to a shot coming its way, reaction time in s)
 DODGE = {"rookie": (0.1, 0.9), "normal": (0.3, 0.6), "hard": (0.5, 0.45), "veteran": (0.7, 0.3),
          "ace": (0.85, 0.2)}
+# CPU: a probe that lands this close to the target (screen px) means the range is found; rookies
+# settle for less and move on to the warheads too early
+PROBE_NEAR = {"rookie": 140, "normal": 80, "hard": 60, "veteran": 45, "ace": 35}
+QUAKE_L_FALL = 60     # rough fall damage a whole-field quake does to a tank standing on the ground
 
 
 def keep_off(world, weapon):
@@ -105,7 +109,7 @@ class CpuPlayer:
         smart = me.level in ("veteran", "ace")
         if smart and any(t.armed for t in foes):
             return next(t for t in foes if t.armed)     # set off the nuke before it flies
-        foes.sort(key=lambda e: abs(e.x - me.x) * self.world.scale / self.sw + (e.hp / 100 if smart else 0))
+        foes.sort(key=lambda e: abs(e.x - me.x) * self.world.scale / self.sw + ((e.hp + e.armor) / 100 if smart else 0))
         if len(foes) > 1 and self.rng.random() < 0.25:
             return foes[1]
         return foes[0]
@@ -134,28 +138,9 @@ class CpuPlayer:
         if self.usable(me, SHIELD) and any(t.armed for t in self.foes(me)) \
                 and r.random() < SHIELD_CHANCE.get(level, 0.5):
             return me.angle, me.power, SHIELD, enemy
-        smart = level in ("veteran", "ace")
         ranged = me.ranged.get(enemy.slot, 0)
-        lead = me.hp - enemy.hp
-        dist = abs(me.x - enemy.x) * self.world.scale
-        options = []
-        laser = self.laser_angle(me, enemy) if self.usable(me, LASER) else None
-        # the nuke only once it has ranged in, so it can't erase you on its first turn
-        if self.usable(me, NUKE) and ranged >= 1 and dist > 520 and r.random() < (0.4 if smart else 0.25):
-            options.append(NUKE)
-        if laser is not None and r.random() < (0.6 if smart else 0.35):
-            options.append(LASER)
-        if self.usable(me, QUAKE_L) and lead > 25 and r.random() < 0.5:
-            options.append(QUAKE_L)
-        if smart and ranged >= 1 and r.random() < 0.5:
-            options.append(MINI)
-        if self.usable(me, QUAKE) and lead > 10 and dist > WEAPONS[QUAKE].quake[0] * 0.75 and r.random() < 0.3:
-            options.append(QUAKE)
-        if self.usable(me, BERTHA) and enemy.hp > 40 and r.random() < 0.35:
-            options.append(BERTHA)
-        if self.usable(me, TRIPLE) and r.random() < 0.2:
-            options.append(TRIPLE)
-        weapon = options[0] if options else SHELL
+        weapon = self._pick_weapon(me, enemy)
+        laser = self.laser_angle(me, enemy) if weapon == LASER else None
         start, decay, floor = AIM.get(level, AIM["normal"])
         s = max(floor, start * decay ** ranged)
         if weapon == LASER:
@@ -171,6 +156,38 @@ class CpuPlayer:
             if self._shot_spares_friends(me, a, p, WEAPONS[weapon]):
                 return a, p, weapon, enemy
         return a0, p0, weapon, enemy
+
+    def _pick_weapon(self, me, enemy):
+        """Shells first, to find the range; the limited warheads only once a probe has landed, chosen
+        by how close it came, the hit points on both sides and the distance."""
+        r, level = self.rng, me.level
+        miss = me.misses.get(enemy.slot)
+        if miss is None:
+            return SHELL      # no probe yet at this target: feel it out with the unlimited shell
+        smart = level in ("veteran", "ace")
+        near = miss * self.world.scale < PROBE_NEAR.get(level, PROBE_NEAR["normal"])
+        foe_hp = enemy.hp + enemy.armor
+        lead = me.hp + me.armor - foe_hp
+        dist = abs(me.x - enemy.x) * self.world.scale
+        options = []
+        # the nuke for a tough foe at a safe distance, once the range is found
+        if self.usable(me, NUKE) and near and dist > 520 and (foe_hp > 60 or lead < -20) \
+                and r.random() < (0.6 if smart else 0.35):
+            options.append(NUKE)
+        if self.usable(me, LASER) and r.random() < (0.6 if smart else 0.35) \
+                and self.laser_angle(me, enemy) is not None:
+            options.append(LASER)
+        if self.usable(me, QUAKE_L) and lead > 25 and near and r.random() < 0.5:
+            options.append(QUAKE_L)
+        if smart and near and r.random() < 0.5:
+            options.append(MINI)
+        if self.usable(me, QUAKE) and lead > 10 and dist > WEAPONS[QUAKE].quake[0] * 0.75 and r.random() < 0.3:
+            options.append(QUAKE)
+        if self.usable(me, BERTHA) and near and foe_hp > 40 and r.random() < 0.5:
+            options.append(BERTHA)
+        if self.usable(me, TRIPLE) and not near and r.random() < 0.4:
+            options.append(TRIPLE)      # the range is still rough: a spread covers more
+        return options[0] if options else SHELL
 
     def _shot_spares_friends(self, me, a, p, weapon):
         """Every shell of this shot lands clear of the shooter and its teammates."""
@@ -220,26 +237,56 @@ class CpuPlayer:
         """CPU tanks see the shot coming and may drive out of the way, depending on their level."""
         wd = self.world
         for o in self.tanks:
-            if not o.cpu or o is self.active or not o.alive or o.fuel <= 0 or o.armed:
+            if not o.cpu or o is self.active or not o.alive or self.dodge_left(o) <= 0 or o.armed:
                 continue
             chance, react = DODGE.get(o.level, DODGE["normal"])
-            danger = None
+            danger, catch = None, None
             for p in self.projectiles:
-                imp = wd.fly(replace(p, trail=[]), self.wind, self.tanks)
+                flight = replace(p, trail=[])
+                imp = wd.fly(flight, self.wind, self.tanks)
                 if imp is None:
                     continue
                 w = p.weapon
-                if w.kind == "quake" and not w.quake[0]:
-                    continue      # nowhere to hide
+                if w.kind == "quake":
+                    if abs(imp[0] - o.x) <= wd.half and o.y <= imp[1] <= o.y + wd.th + 1:
+                        continue      # lands on this hull anyway: a dud, stay put
+                    if self._catch_worth(o, w, imp[0]) and self._can_reach(o, imp[0], flight.age - p.age - react):
+                        catch = imp[0]    # drive under it: on the hull a quake does (almost) nothing
+                        continue
+                    if not w.quake[0]:
+                        continue      # nowhere to hide
                 reach = keep_off(wd, w) + (wd.half + 4 if w.kind == "quake" else 2)   # a little margin
                 if abs(imp[0] - o.x) < reach and (danger is None or abs(imp[0] - o.x) < abs(danger[0] - o.x)):
                     danger = (imp[0], reach)
-            if danger is None or self.rng.random() >= chance:
+            if (danger is None and catch is None) or self.rng.random() >= chance:
+                continue
+            if catch is not None and danger is None:
+                self.dodges[id(o)] = {"dir": 1 if catch > o.x else -1, "wait": react, "x": catch, "catch": True}
                 continue
             away = 1 if o.x >= danger[0] else -1
             if not wd.half + 2 < o.x + away * danger[1] < wd.w - wd.half - 2:
                 away = -away      # backed against the edge: run the other way
             self.dodges[id(o)] = {"dir": away, "wait": react, "x": danger[0], "reach": danger[1]}
+
+    def _catch_worth(self, o, w, x):
+        """Drive under this quake? A plain one only if it would hit o or a teammate; Quake L if letting
+        the whole field shake costs o's side at least as much as the other side, or o's life."""
+        wd = self.world
+        if w.quake[0]:
+            return any(abs(x - t.x) < keep_off(wd, w) + wd.half for t in [o] + self.friends(o))
+        if o.hp + o.armor <= QUAKE_L_FALL + 10:
+            return True       # it would not survive the fall
+
+        def cost(side):       # damage dealt; a tank it would finish off counts double
+            return sum(min(QUAKE_L_FALL, t.hp + t.armor) + (QUAKE_L_FALL if t.hp + t.armor <= QUAKE_L_FALL else 0)
+                       for t in side)
+        return cost([o] + self.friends(o)) >= cost(self.foes(o))
+
+    def _can_reach(self, o, x, time):
+        """o can drive under x before the shell gets there, with the fuel it may spend on dodging."""
+        gap = max(0.0, abs(x - o.x) - self.world.half * 0.5)
+        speed = S_DRIVE_SPEED * o.speed / self.world.scale
+        return gap <= self.dodge_left(o) and gap <= speed * max(0.0, time - 0.3)   # 0.3 s to get going
 
     def _cpu_dodge(self, o, dt):
         d = self.dodges.get(id(o))
@@ -248,6 +295,12 @@ class CpuPlayer:
         d["wait"] -= dt
         if d["wait"] > 0:
             return 0
+        if d.get("catch"):
+            if abs(o.x - d["x"]) <= self.world.half * 0.5:
+                del self.dodges[id(o)]
+                o.vx = 0.0     # right under the shell: stop
+                return 0
+            return d["dir"]
         if abs(o.x - d["x"]) >= d["reach"]:
             del self.dodges[id(o)]
             o.vx = 0.0     # safe: stop here instead of rolling on (maybe off a ledge)

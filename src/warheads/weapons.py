@@ -28,7 +28,7 @@ WEAPONS = (   # order = keys 1-9; a quake only works through the ground, a direc
     Weapon("Triple Shot", 12, 28, count=3, spread=5, ammo=3),
     Weapon("Big Bertha", 28, 60, ammo=2, unlock=2, shake=5),
     Weapon("Quake", 11, 0, ammo=2, unlock=3, kind="quake", quake=(560, 170, 60), shake=8),
-    Weapon("Laser", 0, 60, ammo=1, unlock=4, kind="laser", shake=1),
+    Weapon("Laser", 0, 70, ammo=3, unlock=4, kind="laser", shake=1),
     Weapon("Quake L", 14, 3, ammo=1, unlock=5, kind="quake", quake=(0, 260, 95), shake=12),
     Weapon("Nuke", 190, 115, ammo=1, unlock=6, kind="nuke", shake=16),
     Weapon("Interceptors", 0, 0, ammo=1, unlock=6, kind="shield", shake=0),
@@ -40,6 +40,7 @@ INTERCEPT_R = 240.0          # screen px: a foreign shell this close to a shield
 NUKE_LEN = 4.5
 LASER_GRAZE = 6.0        # screen px beside the hull that still count as a graze
 LASER_GRAZE_DMG = 30
+MINI_DIRECT = 100         # Mini Shell on a direct or near-direct hit: kills a bare 100-HP tank
 
 
 def impact_factor(p, scale):

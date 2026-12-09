@@ -51,9 +51,11 @@ class Painting:
             for t in gm.tanks:
                 if not t.alive:
                     continue          # a knocked-out tank's last shot is no longer of interest
+                tint = QColor.fromRgba(t.color)
+                tint.setAlpha(190)
                 for tr in t.ghosts:   # dark underlay keeps it visible on bright wallpapers
-                    self.draw_trail(painter, tr, QColor(0, 0, 0, 45), 3.0, True)
-                    self.draw_trail(painter, tr, QColor(255, 255, 255, 80), 1.2, True)
+                    self.draw_trail(painter, tr, QColor(0, 0, 0, 70), 3.2, True)
+                    self.draw_trail(painter, tr, tint, 1.4, True)
                 if t.ghosts and len(t.ghosts[0]) > 2:    # a laser has no wind to show
                     self.draw_ghost_wind(painter, t)
         for e in gm.effects:
@@ -83,9 +85,10 @@ class Painting:
         s, base = self.game.world.scale, self.height()
         path = QPainterPath()
         prev = None
+        jumps = len(trail) > 2     # a laser is one straight segment, never a wrap
         for x, y in trail:
             pt = QPointF(x * s, base - y * s)
-            if prev is None or abs(pt.x() - prev.x()) > 200:   # wrap jump: start a new segment
+            if prev is None or jumps and abs(pt.x() - prev.x()) > 200:   # wrap jump: start a new segment
                 path.moveTo(pt)
             else:
                 path.lineTo(pt)
@@ -111,12 +114,14 @@ class Painting:
         p.setBrush(QColor(27, 19, 12, 170))
         p.drawRoundedRect(box, 11, 11)
         ax, ay, d = box.left() + 14, sy, 1 if w >= 0 else -1
-        p.setPen(QPen(QColor(154, 208, 255, 220), 2))
+        tint = QColor.fromRgba(t.color)     # same colour as the tank's trail
+        tint.setAlpha(230)
+        p.setPen(QPen(tint, 2))
         p.drawLine(QPointF(ax - 6 * d, ay), QPointF(ax + 4 * d, ay))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(154, 208, 255, 220))
+        p.setBrush(tint)
         p.drawPolygon(QPolygonF([QPointF(ax + 8 * d, ay), QPointF(ax + 2 * d, ay - 4), QPointF(ax + 2 * d, ay + 4)]))
-        p.setPen(QColor(243, 231, 211, 210))
+        p.setPen(tint)
         p.drawText(QRectF(box.left() + 24, box.top(), tw + 6, 22), Qt.AlignVCenter | Qt.AlignLeft, txt)
 
     def draw_projectile(self, p, pr):
@@ -235,6 +240,11 @@ class Painting:
         hpc = body if t.hp > 30 else QColor(255, 176, 56)
         p.setBrush(hpc)
         p.drawRoundedRect(QRectF(cx - bw / 2, top, max(2.0, bw * min(1.0, t.hp / t.max_hp)), 4), 2, 2)
+        if t.armor > 0:  # armor bonus: a steel strip above the health bar
+            p.setBrush(QColor(0, 0, 0, 150))
+            p.drawRoundedRect(QRectF(cx - bw / 2 - 1, top - 5, bw + 2, 4), 2, 2)
+            p.setBrush(QColor(196, 206, 218))
+            p.drawRoundedRect(QRectF(cx - bw / 2, top - 4, bw * min(1.0, t.armor / 100), 2), 1, 1)
         if t.shield:     # interceptors up: faint dome
             r = (wd.half + 10) * s
             pulse = 0.5 + 0.5 * math.sin(self.time * 4)

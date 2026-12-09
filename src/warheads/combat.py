@@ -3,8 +3,8 @@ import math
 from dataclasses import dataclass
 
 from .snow import DIRT_COLORS
-from .weapons import (INTERCEPT_R, LASER, LASER_GRAZE, LASER_GRAZE_DMG, MINI, NUKE, NUKE_LEN, SHELL,
-                      WEAPONS, impact_factor)
+from .weapons import (INTERCEPT_R, LASER, LASER_GRAZE, LASER_GRAZE_DMG, MINI, MINI_DIRECT, NUKE, NUKE_LEN,
+                      SHELL, WEAPONS, impact_factor)
 from .world import DT, Tank
 
 
@@ -70,9 +70,14 @@ class Combat:
             self.timers.append([0.8, lambda: None])    # a beat before the next turn
             return
         t.shots += 1
+        self.last_shot[(t.slot, t.name)] = (t.angle, t.power, self.wind)   # kept across rounds for the HUD
+        t.aim_at = None
         if t.cpu and self.cpu_plan is not None:
-            slot = self.cpu_plan[3].slot
+            t.aim_at = self.cpu_plan[3]
+            slot = t.aim_at.slot
             t.ranged[slot] = t.ranged.get(slot, 0) + 1
+            if w.kind != "laser":
+                t.misses.pop(slot, None)   # filled in again by this volley's best shell
         t.ghosts = []
         t.ghost_wind = self.wind
         self.events.append(("fire", t.weapon))
@@ -86,6 +91,9 @@ class Combat:
         for _ in range(8):
             self._particle(mx, my, self.rng.uniform(-12, 12), self.rng.uniform(4, 22), 1.2,
                            0xFF9A9A9A, "smoke", self.rng.uniform(4, 9))
+        budget = self.dodge_budget()
+        for o in self.tanks:      # an own dodge budget is filled anew for every shot
+            o.dodge_fuel = 0.0 if o is t or budget is None else budget
         self._plan_dodges()
 
     def _laser(self, t):
@@ -127,9 +135,20 @@ class Combat:
                 self.projectiles.remove(p)
                 if p.owner is not None:
                     p.owner.ghosts.append(p.trail)
+                    self._note_miss(p.owner, p.x if hit != "out" else None)
                 if hit != "out":
                     self.explode(p.x, p.y, p.weapon, hit if isinstance(hit, Tank) else None,
                                  impact_factor(p, wd.scale) if p.weapon.kind == "shell" else 1.0)
+
+    def _note_miss(self, o, x):
+        """A CPU remembers how far its best shell of the volley landed from the target ("out": far off)."""
+        tgt = o.aim_at
+        if tgt is None:
+            return
+        d = abs(x - tgt.x) if x is not None else self.world.w
+        if self.world.edges == "wrap":
+            d = min(d, self.world.w - d)     # across the edge it was close
+        o.misses[tgt.slot] = min(d, o.misses.get(tgt.slot, d))
 
     def _intercept(self, o, p):
         """The shielded tank's interceptors shoot `p` down: one shell, then the shield is spent."""
@@ -182,7 +201,7 @@ class Combat:
             if t is direct or d < reach:
                 frac = 1.0 if t is direct else 1 - d / reach
                 if weapon.kind == "mini" and frac > 0.55:
-                    self.hurt(t, 999)      # one-shot kill on a direct or near-direct hit
+                    self.hurt(t, MINI_DIRECT)
                 else:
                     self.hurt(t, weapon.damage * boost * (0.35 + 0.65 * frac))
 
@@ -246,7 +265,9 @@ class Combat:
         if dmg <= 0 or not t.alive:
             return
         wd = self.world
-        t.hp = max(0, t.hp - dmg)
+        soak = min(t.armor, dmg)       # the armor bonus takes the hit first
+        t.armor -= soak
+        t.hp = max(0, t.hp - (dmg - soak))
         self.snow.shake_off(t)
         if t.armed:      # a hit sets off the armed nuke where it stands
             t.armed = None

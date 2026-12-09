@@ -63,13 +63,18 @@ LABELS = {
           "unlock": {"rounds": "By rounds", "wins": "By wins", "all": "All open"},
           "edges": {"vanish": "Vanish", "bounce": "Bounce", "wrap": "Wrap"},
           "ghost": {True: "On", False: "Off"},
+          "armor": {"off": "Off", "50nuke": "+50, keep Nuke", "50shield": "+50, keep Intercept",
+                    "100": "+100"},
+          "drive": {"off": "Off", "short": "Short", "medium": "Medium", "long": "Long"},
+          "dodge": {"turn": "Turn fuel", "off": "Off", "short": "Short", "medium": "Medium", "long": "Long"},
           "effects": {"full": "Full", "reduced": "Reduced"},
           "teams": {"off": "Off", "sides": "Sides", "random": "Mixed"},
           "snow": {"off": "Off", "light": "Light", "medium": "Medium", "heavy": "Heavy"},
           "mode": {"battle": "Battle", "story": "Story"},
           "story_level": {"easy": "Easy", "medium": "Medium", "hard": "Hard"}}
 MENU = (("mode", "Mode"), ("story_level", "Story level"), ("players", "Players"), ("teams", "Teams"), ("terrain", "Terrain"), ("pixel", "Pixels"),
-        ("unlock", "Unlocks"), ("edges", "Side walls"), ("ghost", "Ghost trail"), ("effects", "Effects"),
+        ("unlock", "Unlocks"), ("edges", "Side walls"), ("drive", "Driving"),
+        ("dodge", "Dodging"), ("armor", "Armor"), ("ghost", "Ghost trail"), ("effects", "Effects"),
         ("snow", "Snow"), ("volume", "Volume"),
         ("controls", "Controls"), ("new", "New match"), ("quit", "Quit game"))
 NEXT_ROUND = ("terrain", "pixel")   # options that only take effect with the next round
@@ -229,8 +234,8 @@ class GameView(QQuickPaintedItem, Painting):
             choices = [{"value": v, "text": LABELS[key][v]} for v in CHOICES.get(key, [])] \
                 if key in LABELS else []
             rows.append({"key": key, "label": label, "choices": choices,
-                         "nextRound": key in NEXT_ROUND or key == "teams",
-                         "pendingText": "next match" if key == "teams" else "next round"})
+                         "nextRound": key in NEXT_ROUND or key in ("teams", "armor"),
+                         "pendingText": "next match" if key in ("teams", "armor") else "next round"})
         return rows
     menuModel = Property("QVariantList", _get_menu_model, constant=True)
 
@@ -705,6 +710,22 @@ class GameView(QQuickPaintedItem, Painting):
         self._update_hud(gm)
         self.update()
 
+    @staticmethod
+    def _fuel_share(gm, t):
+        """Share of a full tank of fuel t has left, 0..1 (0 with driving off)."""
+        full = gm.fuel_full(t)
+        return min(1.0, max(0.0, t.fuel / full)) if full else 0.0
+
+    @staticmethod
+    def _last_shot(gm, me):
+        """Angle, power and wind of the own tank's last shot for the HUD; dashes before the first."""
+        last = gm.last_shot.get((me.slot, me.name))
+        if last is None:
+            return {"angle": "–", "power": "–", "wind": "–"}
+        a, p, w = last
+        return {"angle": f"{display_angle(a)}°", "power": str(int(round(p))),
+                "wind": f"{'→' if w >= 0 else '←'}{abs(w) / S_WIND * 10:.1f}"}
+
     def _ff_hint(self, gm):
         keys = self._settings["keys"]["fast_forward"]
         if gm.demo or not gm.cpu_only or gm.state == "over" or not keys:
@@ -814,9 +835,12 @@ class GameView(QQuickPaintedItem, Painting):
         pending = [k for k in NEXT_ROUND if self._settings[k] != gm.round_opts[k] and not (story and k == "terrain")]
         if not gm.demo and gm.pending_setup(self._settings["players"], self._settings["teams"]):
             pending.append("teams")
+        if not gm.demo and not story and self._settings["armor"] != gm.match_armor:
+            pending.append("armor")
         thinking = bool(act.cpu and gm.state == "aim" and (gm.timer > 0 or gm.planner) and not gm.message)
         shown = gm.engaged if story else gm.tanks     # story: only the enemies in the fight
-        tanks = [{"name": t.name, "hp": int(t.hp), "max": t.max_hp, "color": QColor.fromRgba(t.color),
+        tanks = [{"name": t.name, "hp": int(t.hp), "armor": int(t.armor), "max": t.max_hp,
+                  "color": QColor.fromRgba(t.color), "fuel": self._fuel_share(gm, t),
                   "alive": t.alive,
                   "level": t.role.title() if story else
                   (f"{t.team} · " if t.team else "") + (KIND_LABELS[t.level] if t.cpu else f"P{t.slot}"),
@@ -831,12 +855,13 @@ class GameView(QQuickPaintedItem, Painting):
         tag = f"{gm.scrap} scrap" if story else \
             (f"Team {me.team} · " if me.team else "") + f"{score} win" + ("" if score == 1 else "s")
         hud = {
-            "me": {"name": me.name, "hp": int(me.hp), "color": QColor.fromRgba(me.color),
+            "me": {"name": me.name, "hp": int(me.hp), "armor": int(me.armor), "color": QColor.fromRgba(me.color),
                    "score": score, "team": me.team, "tag": tag},
             "meTurn": me is act and gm.state != "over",
             "tanks": tanks,
             "angle": display_angle(me.angle), "power": int(round(me.power)),
-            "fuel": min(1.0, max(0.0, me.fuel / gm.fuel_full(me))),
+            "last": self._last_shot(gm, me),
+            "fuel": self._fuel_share(gm, me),
             "weapon": me.weapon, "weapons": weapons,
             "wind": gm.wind / S_WIND, "windText": f"{abs(gm.wind) / S_WIND * 10:.1f}",
             "windNext": wind_range(max(-S_WIND, gm.wind - WIND_STEP), min(S_WIND, gm.wind + WIND_STEP)),

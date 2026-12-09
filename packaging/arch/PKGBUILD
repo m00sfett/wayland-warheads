@@ -1,7 +1,7 @@
 # Builds a package from the checkout this file sits in: cd packaging/arch && makepkg -si
 # shortcut: local source only, not uploadable to the AUR as is; switch to the release tarball for that.
 pkgname=wayland-warheads
-pkgver=0.6.1
+pkgver=0.7.0
 pkgrel=1
 pkgdesc="Retro artillery game that sits on top of your taskbar as a Wayland overlay"
 arch=('any')

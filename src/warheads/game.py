@@ -10,14 +10,14 @@ import numpy as np
 
 from .combat import Combat
 from .cpu import CpuPlayer
-from .settings import COLORS, LEVELS, clean_settings, make_lineup
+from .settings import ARMOR, COLORS, LEVELS, clean_settings, make_lineup
 from .snow import Snow
 from .weapons import NUKE, WEAPONS
-from .world import AIM_DOWN, AIR, DEEP, S_WIND, SNOWY, WOOD, Tank, World, generate_heights
+from .world import AIM_DOWN, AIR, DEEP, S_DRIVE_SPEED, S_WIND, SNOWY, WOOD, Tank, World, generate_heights
 
 
 S_FUEL = 80.0
-S_DRIVE_SPEED = 60.0
+DRIVE_RANGE = {"off": 0.0, "short": 40.0, "medium": S_FUEL, "long": 160.0}   # screen px of fuel
 S_DRIVE_ACCEL = 200.0       # px/s²: full speed after 0.3 s
 S_DRIVE_BRAKE = 600.0
 HEAVE_AFTER = 0.35           # story: seconds pushing into a wall before the tracks bite over it
@@ -35,6 +35,7 @@ class Game(CpuPlayer, Combat):
         self.opts = clean_settings(settings or {})
         self.events = []     # (name, value) sound cues for the frontend, drained by it
         self.driving = False
+        self.last_shot = {}  # (slot, name) -> angle, power and wind of that tank's last shot
         self.new_match()
 
     # --- setup -------------------------------------------------------
@@ -45,7 +46,10 @@ class Game(CpuPlayer, Combat):
         else:
             self.lineup = make_lineup(self.opts["players"], self.opts["teams"])
         self.match_teams = self.opts["teams"]     # how teams start, fixed for the match
+        self.match_armor = self.opts["armor"]     # the armor bonus too
+        self.tanks = []                           # no armor carried over from the last match
         self.score = [0] * len(self.lineup)
+        self.last_shot = {}
         self.round_no = 0
         self.new_round()
 
@@ -63,12 +67,17 @@ class Game(CpuPlayer, Combat):
         wd.fill(generate_heights(wd.w, wd.h, self.opts["terrain"], r))
         n = len(self.lineup)
         xs = self._spots(r)
+        armor, given_up = ARMOR[self.match_armor]
+        left = {(t.slot, t.name): t.armor for t in self.tanks}    # armor lasts the whole match
         self.tanks = []
         for k, (slot, name, kind, team) in enumerate(self.lineup):
             x = xs[k] * wd.w
-            self.tanks.append(Tank(name, x, 45 if x < wd.w / 2 else 135, COLORS[(slot - 1) % len(COLORS)],
-                                   cpu=kind != "human", level=kind if kind in LEVELS else "normal", slot=slot,
-                                   team=team, fuel=S_FUEL / s))
+            t = Tank(name, x, 45 if x < wd.w / 2 else 135, COLORS[(slot - 1) % len(COLORS)],
+                     cpu=kind != "human", level=kind if kind in LEVELS else "normal", slot=slot,
+                     team=team, fuel=DRIVE_RANGE[self.drive_rules()[0]] / s, armor=left.get((slot, name), armor))
+            for w in given_up:
+                t.ammo[[w2.name for w2 in WEAPONS].index(w)] = 0
+            self.tanks.append(t)
         for t in self.tanks:
             self._level(t)
         self.snow = Snow(self)
@@ -179,9 +188,24 @@ class Game(CpuPlayer, Combat):
     def usable(self, tank, i):
         return 0 <= i < len(WEAPONS) and tank.ammo[i] != 0 and self.unlocked(tank, i)
 
+    def drive_rules(self):
+        """(drive, dodge) options: how far a tank drives in its turn and while a foe's shot flies."""
+        return self.opts["drive"], self.opts["dodge"]
+
     def fuel_full(self, t):
         """Fuel a tank starts its turn with."""
-        return S_FUEL / self.world.scale
+        return DRIVE_RANGE[self.drive_rules()[0]] / self.world.scale
+
+    def dodge_budget(self):
+        """Own dodge budget per enemy shot in game px, or None: dodging uses the fuel left from the turn."""
+        drive, dodge = self.drive_rules()
+        if drive == "off" or dodge == "off":
+            return 0.0
+        return None if dodge == "turn" else DRIVE_RANGE[dodge] / self.world.scale
+
+    def dodge_left(self, t):
+        b = self.dodge_budget()
+        return t.fuel if b is None else min(b, t.dodge_fuel)
 
     def start_turn(self):
         t = self.active
@@ -224,7 +248,9 @@ class Game(CpuPlayer, Combat):
     def drive(self, direction, dt, tank=None, dodge=False):
         """Drive the active tank in its turn, or (dodge=True) any other tank while a shot is in the air."""
         t, wd = tank or self.active, self.world
-        if (self.state not in ("aim", "roam") and not dodge) or t.fuel <= 0 or t.fall_from is not None or not t.alive:
+        pool = "dodge_fuel" if dodge and self.dodge_budget() is not None else "fuel"
+        if (self.state not in ("aim", "roam") and not dodge) or (self.dodge_left(t) if dodge else t.fuel) <= 0 \
+                or t.fall_from is not None or not t.alive:
             t.vx, t.stall = 0.0, 0.0
             return False
         vmax = S_DRIVE_SPEED * t.speed / wd.scale
@@ -239,7 +265,7 @@ class Game(CpuPlayer, Combat):
         if not t.vx:
             return False
         d, left, moved = (1 if t.vx > 0 else -1), abs(t.vx) * dt, False
-        while left > 1e-9 and t.fuel > 0:     # one pixel at a time, so no step gets skipped
+        while left > 1e-9 and getattr(t, pool) > 0:     # one pixel at a time, so no step gets skipped
             step = min(1.0, left)
             left -= step
             nx = min(wd.w - wd.half - 1, max(wd.half, t.x + d * step))
@@ -275,8 +301,8 @@ class Game(CpuPlayer, Combat):
                 break
             dist = abs(nx - t.x)
             cost = dist + max(0.0, ny - t.y) * 1.5 + (dist * 0.5 if snowy else 0.0)
-            t.fuel -= cost
-            if dodge:
+            setattr(t, pool, getattr(t, pool) - cost)
+            if dodge and pool == "fuel":
                 t.dodged += cost
             if ny - t.y > wd.climb:
                 t.vx *= 0.5   # the bump ate the run-up

@@ -166,6 +166,60 @@ class WeaponTest(unittest.TestCase):
         gm.explode(t.x, t.y + 2, WEAPONS[0], direct=t)
         self.assertFalse(t.alive)
 
+    def test_mini_shell_direct_hit_deals_100_not_999(self):
+        gm = self.setup()
+        t = gm.other
+        t.hp = t.max_hp = 150
+        gm.explode(t.x, t.y + 2, WEAPONS[0], direct=t)
+        self.assertEqual(t.hp, 50)
+        gm.explode(t.x, t.y + 2, WEAPONS[0], direct=t)
+        self.assertFalse(t.alive)
+
+    def test_last_shot_survives_the_round(self):
+        gm = self.setup()
+        t = gm.active
+        t.angle, t.power, t.cpu = 70, 55, False
+        gm.wind = 3.0
+        gm.state = "aim"
+        gm.fire()
+        key = (t.slot, t.name)
+        self.assertEqual(gm.last_shot[key], (70, 55, 3.0))
+        gm.new_round()
+        self.assertEqual(gm.last_shot[key], (70, 55, 3.0))
+        gm.new_match()
+        self.assertEqual(gm.last_shot, {})
+
+    def test_armor_bonus(self):
+        gm = self.setup(armor="50nuke")
+        t = gm.other
+        self.assertEqual((t.armor, t.ammo[NUKE], t.ammo[SHIELD]), (50, 1, 0))   # keeps the nuke
+        gm.hurt(t, 100)
+        self.assertEqual((t.hp, t.armor), (50, 0))
+        gm.hurt(t, 100)
+        self.assertFalse(t.alive)
+        gm = self.setup(armor="50shield")
+        self.assertEqual((gm.other.ammo[NUKE], gm.other.ammo[SHIELD]), (0, 1))
+        gm = self.setup(armor="100")
+        t = gm.other
+        self.assertEqual((t.armor, t.ammo[NUKE], t.ammo[SHIELD]), (100, 0, 0))
+        gm.hurt(t, 199)
+        self.assertTrue(t.alive)
+        gm.hurt(t, 1)
+        self.assertFalse(t.alive)
+
+    def test_armor_lasts_the_match(self):
+        gm = self.setup(armor="50nuke")
+        key = (gm.other.slot, gm.other.name)
+        gm.hurt(gm.other, 30)
+        gm.new_round()
+        t = next(o for o in gm.tanks if (o.slot, o.name) == key)
+        self.assertEqual((t.hp, t.armor), (100, 20))     # hit points reset, armor does not
+        gm.opts["armor"] = "100"
+        gm.new_round()
+        self.assertEqual(sorted(o.armor for o in gm.tanks), [20, 50])   # a new setting waits for the next match
+        gm.new_match()
+        self.assertTrue(all(o.armor == 100 for o in gm.tanks))
+
     def test_mini_shell_edge_is_weak(self):
         gm = self.setup()
         t = gm.other
@@ -309,15 +363,60 @@ class MultiTest(unittest.TestCase):
         a.weapon = LASER
         gm.round_no = 4
         gm.fire()
-        self.assertEqual((b.hp, c.hp, d.hp), (40, 40, 70))    # 60 hit, 60 hit, 30 graze
+        self.assertEqual((b.hp, c.hp, d.hp), (30, 30, 70))    # 70 hit, 70 hit, 30 graze
         self.assertEqual(wd.surface(300), 60)                 # no crater anywhere
-        self.assertEqual(a.ammo[LASER], 0)
+        self.assertEqual(a.ammo[LASER], 2)            # three shots a round
+        self.assertEqual(len(a.ghosts), 1)            # the beam leaves a straight trail
+        self.assertEqual(len(a.ghosts[0]), 2)
         gm2, wd2 = self.game(2)
         wd2.mat[60:80, 170:175] = DIRT                      # wall between them
         gm2.round_no = 4
         gm2.tanks[0].weapon = LASER
         gm2.fire()
         self.assertEqual(gm2.tanks[1].hp, 100)
+
+    def test_drive_range_tiers(self):
+        for drive, fuel in (("off", 0), ("short", 40), ("medium", S_FUEL), ("long", 160)):
+            gm, wd = self.game(2)
+            gm.opts["drive"] = drive
+            gm.new_round()                                    # the round starts with that fuel too
+            self.assertTrue(all(t.fuel == fuel for t in gm.tanks), drive)
+            gm.world = wd
+            for i, t in enumerate(gm.tanks):
+                t.x, t.y, t.angle = 100 + 150 * i, 60, 0
+            gm.start_turn()
+            self.assertEqual(gm.active.fuel, fuel, drive)
+            x0 = gm.active.x
+            for _ in range(400):
+                gm.drive(1, DT)
+            self.assertAlmostEqual(gm.active.x - x0, fuel, delta=1.5)
+
+    def dodge_run(self, drive, dodge):
+        """P2 holds its drive key through P1's shot; returns (b, how far b moved, b's next turn fuel)."""
+        gm, wd = self.game(2)
+        gm.opts.update(drive=drive, dodge=dodge)
+        gm.start_turn()
+        a, b = gm.tanks
+        a.angle, a.power = 60, 40
+        gm.fire()
+        ctl = Controls()
+        ctl.press("p2_right")
+        x0 = b.x
+        while gm.state != "aim" or gm.active is not b:
+            gm.update(DT, ctl)
+        return b, b.x - x0, b.fuel
+
+    def test_dodge_options(self):
+        _, moved, _ = self.dodge_run("off", "turn")
+        self.assertEqual(moved, 0)                            # no driving at all
+        _, moved, _ = self.dodge_run("medium", "off")
+        self.assertEqual(moved, 0)
+        for dodge, reach in (("short", 40), ("long", 160)):  # own budget: the next turn stays full
+            b, moved, fuel = self.dodge_run("medium", dodge)
+            self.assertGreater(moved, 0, dodge)
+            self.assertLessEqual(moved, reach + 1, dodge)
+            self.assertEqual(fuel, S_FUEL, dodge)
+            self.assertEqual(b.dodged, 0, dodge)
 
     def test_dodge_spends_next_turns_fuel(self):
         gm, wd = self.game(2)

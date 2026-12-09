@@ -93,13 +93,13 @@ All keys except Esc and 1 – 9 can be changed under Options → Controls, sever
 
 The bigger weapons unlock after a few rounds (by rounds, by wins, or all open; see Options).
 
-- **Mini Shell** kills with a direct hit. **Shell**, **Triple Shot** and **Big Bertha** hit a little
-  harder the faster they land, and a little harder again when they come down steeply.
+- **Mini Shell** does 100 damage with a direct hit. **Shell**, **Triple Shot** and **Big Bertha**
+  hit a little harder the faster they land, and a little harder again when they come down steeply.
 - **Quake** and **Quake L** send a wave through the ground that cracks it and lets it sink;
   everyone on it takes fall damage, you too. They only work where they hit the ground: a Quake on a
   tank does nothing, a Quake L on a tank does 3 damage and no wave.
-- **Laser** (once per round) fires dead straight along the barrel, ignores wind and gravity and
-  goes through every tank on its line.
+- **Laser** (three shots per round, 70 damage) fires dead straight along the barrel, ignores wind and
+  gravity and goes through every tank on its line.
 - **Nuke** is armed, not fired: Fire locks angle and power and ends your turn, and on your next turn
   Fire launches it, nothing else. An armed tank can't move, and any hit on it sets the nuke off
   where it stands.
@@ -107,7 +107,18 @@ The bigger weapons unlock after a few rounds (by rounds, by wins, or all open; s
   foreign shell that comes close. The Laser gets through.
 
 Craters stay, tunnels and overhangs too, and ground with nothing below it falls down after every
-blast. The whole flight path stays visible, with a faint ghost trail of your last shot.
+blast. The whole flight path stays visible, with a dashed ghost trail of each tank's last shot in
+that tank's colour, the Laser's straight beam included; the wind label above it has the same colour.
+The HUD shows angle, power and wind of your last shot in small type under the current values.
+The other tanks show their fuel left under their health bar.
+
+### Armor
+
+Options → Armor gives every tank extra hit points for a whole match, at the price of weapons:
++50 with either the Nuke or the Interceptors kept, or +100 without both. Armor takes damage before
+the hit points and does not come back between rounds; the hit points do. A change waits for the
+next match. The HUD shows armor as `+N` next to the hit points, the field as a steel strip above the
+health bar. Story mode has its own armor upgrades instead.
 
 ### Wind
 
@@ -121,6 +132,15 @@ steps, like the rim of a crater, than a standing start. Uphill costs more fuel.
 
 While another tank's shot is in the air you can dodge with your drive keys, using the fuel left
 from your turn. Fuel burned dodging is missing from your next turn.
+
+Options → Driving sets how far a tank gets in its turn: Off, Short, Medium (the default) or Long.
+Options → Dodging sets the dodge: Turn fuel (as above, the default), Off, or a budget of its own
+(Short, Medium, Long) that is full again for every enemy shot and leaves your turn's fuel alone. With
+Driving off nobody dodges either. CPU tanks follow the same rules. Story mode keeps its own fuel.
+
+CPU tanks feel out a target with plain shells before they spend the limited weapons, and they drive
+under an incoming Quake when they can get there in time, so it lands on the hull. A Quake L they
+catch only when the shaking field would cost their side more than the other one.
 
 ### Players and teams
 
@@ -174,8 +194,8 @@ tank is wrecked, the chapter starts over. N restarts the chapter.
 
 Esc opens the options and pauses the game. Besides players, teams, snow and the mode there are:
 difficulty, terrain (Flat to Insane), pixel level (Fine, Retro, Chunky), how weapons unlock, side
-walls, the ghost trail, effects ("Reduced" turns off flash and screen shake, for when you are
-reading or in a call) and the volume.
+walls, driving, dodging, armor, the ghost trail, effects ("Reduced" turns off flash and screen
+shake, for when you are reading or in a call) and the volume.
 
 ## Hiding and settings
 

@@ -37,7 +37,7 @@ Rectangle {
                     font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
                 }
                 Text {
-                    text: win.hud.me ? win.hud.me.hp : ""
+                    text: win.hud.me ? win.hud.me.hp + (win.hud.me.armor > 0 ? " +" + win.hud.me.armor : "") : ""
                     color: win.ink
                     font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
                     font.features: { "tnum": 1 }
@@ -60,11 +60,13 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             Label { text: "Angle" }
             Value { text: (win.hud.angle !== undefined ? win.hud.angle : 0) + "°" }
+            Last { text: win.hud.last ? "last " + win.hud.last.angle : "" }
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter
             Label { text: "Power" }
             Value { text: win.hud.power !== undefined ? win.hud.power : 0 }
+            Last { text: win.hud.last ? "last " + win.hud.last.power : "" }
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter
@@ -182,12 +184,16 @@ Rectangle {
                     font.features: { "tnum": 1 }
                 }
             }
-            Text {
+            Row {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: win.hud.windNext || ""
-                color: win.inkSoft
-                font.family: uiFont; font.pixelSize: 10; font.weight: Font.DemiBold
-                font.features: { "tnum": 1 }
+                spacing: 8
+                Text {
+                    text: win.hud.windNext || ""
+                    color: win.inkSoft
+                    font.family: uiFont; font.pixelSize: 10; font.weight: Font.DemiBold
+                    font.features: { "tnum": 1 }
+                }
+                Last { text: win.hud.last ? "last " + win.hud.last.wind : "" }
             }
         }
 
@@ -284,7 +290,7 @@ Rectangle {
                         font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
                     }
                     Text {
-                        text: foe.modelData.hp
+                        text: foe.modelData.hp + (foe.modelData.armor > 0 ? " +" + foe.modelData.armor : "")
                         color: win.ink
                         font.family: uiFont; font.pixelSize: 15; font.weight: Font.DemiBold
                         font.features: { "tnum": 1 }
@@ -315,11 +321,21 @@ Rectangle {
                         font.family: uiFont; font.pixelSize: 11; font.weight: Font.DemiBold
                         font.features: { "tnum": 1 }
                     }
-                    Meter {
+                    Column {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: (win.hud.tanks || []).length > 1 ? 70 : 120
-                        value: foe.modelData.hp / (foe.modelData.max || 100)
-                        fill: foe.modelData.hp > 30 ? foe.modelData.color : win.amber
+                        spacing: 3
+                        Meter {
+                            width: (win.hud.tanks || []).length > 1 ? 70 : 120
+                            value: foe.modelData.hp / (foe.modelData.max || 100)
+                            fill: foe.modelData.hp > 30 ? foe.modelData.color : win.amber
+                        }
+                        Meter {     // fuel left: how far it can still drive or dodge
+                            width: (win.hud.tanks || []).length > 1 ? 70 : 120
+                            height: 5
+                            visible: foe.modelData.alive
+                            value: foe.modelData.fuel
+                            fill: win.inkSoft
+                        }
                     }
                 }
             }
