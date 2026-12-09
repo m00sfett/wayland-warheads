@@ -86,8 +86,8 @@ def build(tag, changelog, tags, repo, ref=None):
     changelog_url = f"https://github.com/{repo}/blob/{ref or tag}/CHANGELOG.md"
     head = []
     if key[3] != sys.maxsize:
-        head.append("Beta for testing. Clone the repo and run `./wayland-warheads`; "
-                    "the requirements are in the README.\n")
+        head.append("Beta for testing. Install it as described in the README: Arch package, "
+                    "`make install`, or straight from the clone.\n")
     head.append(f"Changes since {prev}, from [CHANGELOG.md]({changelog_url}):\n" if prev
                 else f"Changes from [CHANGELOG.md]({changelog_url}):\n")
     text = "\n".join(head) + "\n" + body + f"\n\n**Full Changelog**: {compare}\n"

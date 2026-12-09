@@ -9,6 +9,8 @@
   (`makepkg -si`), with all dependencies.
 - The README is rewritten: installation, how the weapons, wind, teams and snow work, the story mode
   and all options in one place.
+- The header of beta release notes points to the installation options in the README instead of
+  only the launcher in the clone.
 
 ## 0.5.1 — 2026-12-09
 
