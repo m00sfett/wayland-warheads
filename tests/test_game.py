@@ -10,7 +10,7 @@ from warheads.controls import Controls  # noqa: E402
 from warheads.cpu import best_shot  # noqa: E402
 from warheads.game import Game, S_FUEL, WIND_STEP  # noqa: E402
 from warheads.settings import make_lineup  # noqa: E402
-from warheads.weapons import (DIVE_BONUS, LASER, NUKE, QUAKE, QUAKE_L, SHELL, SHIELD, WEAPONS, impact_factor)  # noqa: E402
+from warheads.weapons import (BERTHA, DIVE_BONUS, LASER, NUKE, QUAKE, QUAKE_L, SHELL, SHIELD, WEAPONS, impact_factor)  # noqa: E402
 from warheads.world import AIR, CLIMB, DIRT, DT, Projectile, SCORCH, display_angle  # noqa: E402
 from helpers import flat_world, team_game  # noqa: E402
 
@@ -367,6 +367,7 @@ class MultiTest(unittest.TestCase):
         self.assertEqual((b.hp, c.hp, d.hp), (30, 30, 70))    # 70 hit, 70 hit, 30 graze
         self.assertEqual(wd.surface(300), 60)                 # no crater anywhere
         self.assertEqual(a.ammo[LASER], 2)            # three shots a round
+        self.assertEqual(a.ammo[BERTHA], 4)           # four Big Berthas a round
         self.assertEqual(len(a.ghosts), 1)            # the beam leaves a straight trail
         self.assertEqual(len(a.ghosts[0]), 2)
         gm2, wd2 = self.game(2)

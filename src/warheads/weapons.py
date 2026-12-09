@@ -26,7 +26,7 @@ WEAPONS = (   # order = keys 1-9; a quake only works through the ground, a direc
     Weapon("Mini Shell", 9, 20, kind="mini", shake=1),
     Weapon("Shell", 16, 45),
     Weapon("Triple Shot", 12, 28, count=3, spread=5, ammo=3),
-    Weapon("Big Bertha", 28, 60, ammo=2, unlock=2, shake=5),
+    Weapon("Big Bertha", 28, 60, ammo=4, unlock=2, shake=5),
     Weapon("Quake", 11, 0, ammo=2, unlock=3, kind="quake", quake=(560, 170, 60), shake=8),
     Weapon("Laser", 0, 70, ammo=3, unlock=4, kind="laser", shake=1),
     Weapon("Quake L", 14, 3, ammo=1, unlock=5, kind="quake", quake=(0, 260, 95), shake=12),
