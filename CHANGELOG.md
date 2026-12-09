@@ -2,10 +2,12 @@
 
 ## 0.5.1 — 2026-12-09
 
-- Holding Tab or Shift+Tab no longer spins through the weapon list: each press switches one weapon.
+- Holding Tab or Shift+Tab no longer spins through the weapon list: each press switches one weapon
+  (#9).
 - The click-through area of the overlay can no longer keep the shape of an earlier battlefield
-  after a new round or chapter.
-- A test now pins down that stone stays impassable when the tracks bite over a dirt wall.
+  after a new round or chapter (#10).
+- A test now pins down that stone stays impassable when the tracks bite over a dirt wall (#8, not
+  reproducible).
 
 ## 0.5.0 — 2026-12-08
 
