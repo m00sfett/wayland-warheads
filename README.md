@@ -113,11 +113,15 @@ Settings live in `~/.config/wayland-warheads/settings.json`, generated sounds in
 
 ```bash
 python3 -m unittest discover -s tests
+bin/release-notes --self-test
 ```
 
 ## Status
 
 Beta.
+
+Release notes are built from [CHANGELOG.md](CHANGELOG.md): `bin/release-notes <tag>` prints the
+text for a GitHub release, covering every version since the previous release.
 
 ## License
 
