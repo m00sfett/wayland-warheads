@@ -85,9 +85,10 @@ class Painting:
         s, base = self.game.world.scale, self.height()
         path = QPainterPath()
         prev = None
+        jumps = len(trail) > 2     # a laser is one straight segment, never a wrap
         for x, y in trail:
             pt = QPointF(x * s, base - y * s)
-            if prev is None or abs(pt.x() - prev.x()) > 200:   # wrap jump: start a new segment
+            if prev is None or jumps and abs(pt.x() - prev.x()) > 200:   # wrap jump: start a new segment
                 path.moveTo(pt)
             else:
                 path.lineTo(pt)

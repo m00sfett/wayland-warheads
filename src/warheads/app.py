@@ -712,12 +712,13 @@ class GameView(QQuickPaintedItem, Painting):
 
     @staticmethod
     def _last_shot(gm, me):
-        """Angle, power and wind of the own tank's last shot, as one HUD line; a dash before the first."""
+        """Angle, power and wind of the own tank's last shot for the HUD; dashes before the first."""
         last = gm.last_shot.get((me.slot, me.name))
         if last is None:
-            return "–"
+            return {"angle": "–", "power": "–", "wind": "–"}
         a, p, w = last
-        return f"{display_angle(a)}° · {int(round(p))} · {'→' if w >= 0 else '←'}{abs(w) / S_WIND * 10:.1f}"
+        return {"angle": f"{display_angle(a)}°", "power": str(int(round(p))),
+                "wind": f"{'→' if w >= 0 else '←'}{abs(w) / S_WIND * 10:.1f}"}
 
     def _ff_hint(self, gm):
         keys = self._settings["keys"]["fast_forward"]

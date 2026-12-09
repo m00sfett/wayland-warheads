@@ -60,22 +60,13 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             Label { text: "Angle" }
             Value { text: (win.hud.angle !== undefined ? win.hud.angle : 0) + "°" }
+            Last { text: win.hud.last ? "last " + win.hud.last.angle : "" }
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter
             Label { text: "Power" }
             Value { text: win.hud.power !== undefined ? win.hud.power : 0 }
-        }
-        Column {
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 3
-            Label { text: "Last shot" }
-            Text {      // angle · power · wind of the own last shot, in the colour of its trail
-                text: win.hud.last || "–"
-                color: win.hud.me ? win.hud.me.color : win.inkSoft
-                font.family: uiFont; font.pixelSize: 14; font.weight: Font.DemiBold
-                font.features: { "tnum": 1 }
-            }
+            Last { text: win.hud.last ? "last " + win.hud.last.power : "" }
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter
@@ -193,12 +184,16 @@ Rectangle {
                     font.features: { "tnum": 1 }
                 }
             }
-            Text {
+            Row {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: win.hud.windNext || ""
-                color: win.inkSoft
-                font.family: uiFont; font.pixelSize: 10; font.weight: Font.DemiBold
-                font.features: { "tnum": 1 }
+                spacing: 8
+                Text {
+                    text: win.hud.windNext || ""
+                    color: win.inkSoft
+                    font.family: uiFont; font.pixelSize: 10; font.weight: Font.DemiBold
+                    font.features: { "tnum": 1 }
+                }
+                Last { text: win.hud.last ? "last " + win.hud.last.wind : "" }
             }
         }
 
