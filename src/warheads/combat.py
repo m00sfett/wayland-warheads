@@ -110,9 +110,9 @@ class Combat:
         graze = LASER_GRAZE / wd.scale
         for victim, d in hits:   # it goes through tanks: everyone on the line takes the damage
             if d == 0:
-                self.hurt(victim, WEAPONS[LASER].damage)
+                self.hurt(victim, WEAPONS[LASER].damage * t.punch)
             elif d <= graze:
-                self.hurt(victim, LASER_GRAZE_DMG)
+                self.hurt(victim, LASER_GRAZE_DMG * t.punch)
         self.events.append(("laser", 1.0))
 
     def _fly(self, dt):

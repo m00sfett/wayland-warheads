@@ -73,6 +73,11 @@ class Tank:
     def alive(self):
         return self.hp > 0
 
+    @property
+    def punch(self):
+        """Shot strength from health: 1.0 at full HP down to 0.5 at 0 HP (armor does not count)."""
+        return 0.5 + 0.5 * min(1.0, max(0.0, self.hp / self.max_hp))
+
 
 @dataclass
 class Projectile:
@@ -218,7 +223,8 @@ class World:
 
     def launch(self, tank, angle=None, power=None, weapon=WEAPONS[1], spread=0.0):
         a = (tank.angle if angle is None else angle) + spread
-        v = (tank.power if power is None else power) * self.v_per_power
+        # a damaged tank's reach shrinks with its punch; reach grows with v², hence the root
+        v = (tank.power if power is None else power) * self.v_per_power * math.sqrt(tank.punch)
         mx, my = self.muzzle(tank, a)
         r = math.radians(a)
         return Projectile(mx, my, v * math.cos(r), v * math.sin(r), weapon, tank)
