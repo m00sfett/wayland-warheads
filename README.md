@@ -141,7 +141,9 @@ from your turn. Fuel burned dodging is missing from your next turn.
 Options → Driving sets how far a tank gets in its turn: Off, Short, Medium (the default) or Long.
 Options → Dodging sets the dodge: Turn fuel (as above, the default), Off, or a budget of its own
 (Short, Medium, Long) that is full again for every enemy shot and leaves your turn's fuel alone. With
-Driving off nobody dodges either. CPU tanks follow the same rules. Story mode keeps its own fuel.
+Driving off nobody dodges either. CPU tanks follow the same rules. Options → CPU dodging and
+Player dodging (both On by default) switch dodging off for the CPU tanks or for the human players
+alone. Story mode keeps its own fuel.
 
 CPU tanks feel out a target with plain shells before they spend the limited weapons, and they drive
 under an incoming Quake when they can get there in time, so it lands on the hull. A Quake L they
