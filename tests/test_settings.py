@@ -23,6 +23,7 @@ class SettingsTest(unittest.TestCase):
     def test_drive_options(self):
         s = clean_settings({})
         self.assertEqual((s["drive"], s["dodge"]), ("medium", "turn"))     # as before 0.7
+        self.assertEqual((s["dodge_cpu"], s["dodge_human"]), (True, True))
         s = clean_settings({"drive": "far", "dodge": "long"})
         self.assertEqual((s["drive"], s["dodge"]), ("medium", "long"))
         self.assertEqual(clean_settings({"armor": 50})["armor"], "off")

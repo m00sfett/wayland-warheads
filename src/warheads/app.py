@@ -63,6 +63,8 @@ LABELS = {
           "unlock": {"rounds": "By rounds", "wins": "By wins", "all": "All open"},
           "edges": {"vanish": "Vanish", "bounce": "Bounce", "wrap": "Wrap"},
           "ghost": {True: "On", False: "Off"},
+          "dodge_cpu": {True: "On", False: "Off"},
+          "dodge_human": {True: "On", False: "Off"},
           "armor": {"off": "Off", "50nuke": "+50, keep Nuke", "50shield": "+50, keep Intercept",
                     "100": "+100"},
           "drive": {"off": "Off", "short": "Short", "medium": "Medium", "long": "Long"},
@@ -74,7 +76,7 @@ LABELS = {
           "story_level": {"easy": "Easy", "medium": "Medium", "hard": "Hard"}}
 MENU = (("mode", "Mode"), ("story_level", "Story level"), ("players", "Players"), ("teams", "Teams"), ("terrain", "Terrain"), ("pixel", "Pixels"),
         ("unlock", "Unlocks"), ("edges", "Side walls"), ("drive", "Driving"),
-        ("dodge", "Dodging"), ("armor", "Armor"), ("ghost", "Ghost trail"), ("effects", "Effects"),
+        ("dodge", "Dodging"), ("dodge_cpu", "CPU dodging"), ("dodge_human", "Player dodging"), ("armor", "Armor"), ("ghost", "Ghost trail"), ("effects", "Effects"),
         ("snow", "Snow"), ("volume", "Volume"),
         ("controls", "Controls"), ("new", "New match"), ("quit", "Quit game"))
 NEXT_ROUND = ("terrain", "pixel")   # options that only take effect with the next round

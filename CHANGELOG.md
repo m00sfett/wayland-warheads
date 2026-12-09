@@ -20,6 +20,8 @@
 - New options Driving (Off, Short, Medium, Long: 40, 80 or 160 px of fuel per turn) and Dodging
   (Turn fuel, Off, or an own Short, Medium or Long budget per enemy shot). The defaults keep the old
   behaviour; CPU tanks follow the same rules; story mode keeps its own fuel (#20).
+- New options CPU dodging and Player dodging (On/Off, both On by default) switch dodging off for
+  CPU tanks or for human players alone, in battles (#32).
 - New option Armor: +50 extra hit points for the whole match, keeping either the Nuke or the
   Interceptors, or +100 with neither. Armor takes damage first and does not come back between
   rounds. Battle mode only (#21).

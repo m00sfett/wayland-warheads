@@ -23,7 +23,7 @@ NAME_LEN = 10
 DEFAULTS = {"players": DEFAULT_PLAYERS, "terrain": "hills", "pixel": 1, "unlock": "rounds",
             "edges": "vanish", "ghost": True, "effects": "full", "volume": 70, "mute": False,
             "teams": "off", "snow": "light", "keys": DEFAULT_KEYS, "drive": "medium", "dodge": "turn",
-            "armor": "off",
+            "armor": "off", "dodge_cpu": True, "dodge_human": True,
             "mode": "battle", "story_level": "medium", "story": DEFAULT_STORY}
 CHOICES = {"terrain": ["flat", "hills", "mountains", "insane"],
            "pixel": [1, 2, 3],
@@ -32,6 +32,8 @@ CHOICES = {"terrain": ["flat", "hills", "mountains", "insane"],
            "drive": ["off", "short", "medium", "long"],     # how far a tank drives in its turn
            "dodge": ["turn", "off", "short", "medium", "long"],   # dodging: fuel left from the turn, or own budget
            "armor": list(ARMOR),
+           "dodge_cpu": [True, False],     # CPU tanks may dodge a shot in the air
+           "dodge_human": [True, False],   # human players may too
            "ghost": [True, False],
            "effects": ["full", "reduced"],
            "teams": ["off", "sides", "random"],

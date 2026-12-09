@@ -203,6 +203,10 @@ class Game(CpuPlayer, Combat):
             return 0.0
         return None if dodge == "turn" else DRIVE_RANGE[dodge] / self.world.scale
 
+    def may_dodge(self, t):
+        """Whether this tank may drive while another tank's shot is in the air (CPU / player dodging options)."""
+        return self.opts["dodge_cpu" if t.cpu else "dodge_human"]
+
     def dodge_left(self, t):
         b = self.dodge_budget()
         return t.fuel if b is None else min(b, t.dodge_fuel)
@@ -364,7 +368,7 @@ class Game(CpuPlayer, Combat):
                                           else getattr(ctl, "drive", 0), dt)
         if self.state == "flying" and self.projectiles:     # dodge window: the shot is in the air
             for o in self.tanks:
-                if o is t or not o.alive or o.armed:     # an armed launcher is bolted down
+                if o is t or not o.alive or o.armed or not self.may_dodge(o):     # an armed launcher is bolted down
                     continue
                 d = self._cpu_dodge(o, dt) if o.cpu else (ctl.drive_of(o.slot) if hasattr(ctl, "drive_of") else 0)
                 if self.drive(d, dt, tank=o, dodge=True):

@@ -438,6 +438,30 @@ class MultiTest(unittest.TestCase):
             self.assertEqual(fuel, S_FUEL, dodge)
             self.assertEqual(b.dodged, 0, dodge)
 
+    def test_dodge_toggles(self):
+        gm, wd = self.game(2)
+        gm.opts["dodge_human"] = False
+        a, b = gm.tanks
+        a.angle, a.power = 60, 40
+        gm.fire()
+        ctl = Controls()
+        ctl.press("p2_right")
+        x0 = b.x
+        for _ in range(30):
+            gm.update(DT, ctl)
+        self.assertEqual(b.x, x0)                             # player dodging off: P2 stays put
+        for seed in range(6):                                 # CPU dodging off: an ace stays put too
+            gm, wd = self.game(2, ["human", "ace"])
+            gm.opts["dodge_cpu"] = False
+            gm.rng = random.Random(seed)
+            a, b = gm.tanks
+            a.angle, a.power = best_shot(wd, a, b, gm.wind, gm.tanks)[:2]
+            x0 = b.x
+            gm.fire()
+            while gm.projectiles:
+                gm.update(DT)
+            self.assertEqual(b.x, x0, seed)
+
     def test_dodge_spends_next_turns_fuel(self):
         gm, wd = self.game(2)
         a, b = gm.tanks
