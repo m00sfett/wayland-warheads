@@ -198,7 +198,8 @@ release from it, covering every version since the previous release.
 
 ## Status
 
-Beta. Releases are published as GitHub pre-releases.
+Releases are on GitHub: the [latest release](https://github.com/m00sfett/wayland-warheads/releases/latest)
+is the stable one, betas for testing come as pre-releases.
 
 ## License
 
