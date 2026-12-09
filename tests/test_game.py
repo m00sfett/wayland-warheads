@@ -175,6 +175,20 @@ class WeaponTest(unittest.TestCase):
         gm.explode(t.x, t.y + 2, WEAPONS[0], direct=t)
         self.assertFalse(t.alive)
 
+    def test_last_shot_survives_the_round(self):
+        gm = self.setup()
+        t = gm.active
+        t.angle, t.power, t.cpu = 70, 55, False
+        gm.wind = 3.0
+        gm.state = "aim"
+        gm.fire()
+        key = (t.slot, t.name)
+        self.assertEqual(gm.last_shot[key], (70, 55, 3.0))
+        gm.new_round()
+        self.assertEqual(gm.last_shot[key], (70, 55, 3.0))
+        gm.new_match()
+        self.assertEqual(gm.last_shot, {})
+
     def test_mini_shell_edge_is_weak(self):
         gm = self.setup()
         t = gm.other
@@ -321,6 +335,8 @@ class MultiTest(unittest.TestCase):
         self.assertEqual((b.hp, c.hp, d.hp), (30, 30, 70))    # 70 hit, 70 hit, 30 graze
         self.assertEqual(wd.surface(300), 60)                 # no crater anywhere
         self.assertEqual(a.ammo[LASER], 2)            # three shots a round
+        self.assertEqual(len(a.ghosts), 1)            # the beam leaves a straight trail
+        self.assertEqual(len(a.ghosts[0]), 2)
         gm2, wd2 = self.game(2)
         wd2.mat[60:80, 170:175] = DIRT                      # wall between them
         gm2.round_no = 4

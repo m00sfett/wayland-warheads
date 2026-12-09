@@ -35,6 +35,7 @@ class Game(CpuPlayer, Combat):
         self.opts = clean_settings(settings or {})
         self.events = []     # (name, value) sound cues for the frontend, drained by it
         self.driving = False
+        self.last_shot = {}  # (slot, name) -> angle, power and wind of that tank's last shot
         self.new_match()
 
     # --- setup -------------------------------------------------------
@@ -46,6 +47,7 @@ class Game(CpuPlayer, Combat):
             self.lineup = make_lineup(self.opts["players"], self.opts["teams"])
         self.match_teams = self.opts["teams"]     # how teams start, fixed for the match
         self.score = [0] * len(self.lineup)
+        self.last_shot = {}
         self.round_no = 0
         self.new_round()
 

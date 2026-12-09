@@ -107,7 +107,9 @@ The bigger weapons unlock after a few rounds (by rounds, by wins, or all open; s
   foreign shell that comes close. The Laser gets through.
 
 Craters stay, tunnels and overhangs too, and ground with nothing below it falls down after every
-blast. The whole flight path stays visible, with a faint ghost trail of your last shot.
+blast. The whole flight path stays visible, with a dashed ghost trail of each tank's last shot in
+that tank's colour, the Laser's straight beam included; the wind label above it has the same colour.
+The HUD shows angle, power and wind of your last shot next to the current values.
 
 ### Wind
 

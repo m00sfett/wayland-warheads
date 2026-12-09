@@ -51,9 +51,11 @@ class Painting:
             for t in gm.tanks:
                 if not t.alive:
                     continue          # a knocked-out tank's last shot is no longer of interest
+                tint = QColor.fromRgba(t.color)
+                tint.setAlpha(190)
                 for tr in t.ghosts:   # dark underlay keeps it visible on bright wallpapers
-                    self.draw_trail(painter, tr, QColor(0, 0, 0, 45), 3.0, True)
-                    self.draw_trail(painter, tr, QColor(255, 255, 255, 80), 1.2, True)
+                    self.draw_trail(painter, tr, QColor(0, 0, 0, 70), 3.2, True)
+                    self.draw_trail(painter, tr, tint, 1.4, True)
                 if t.ghosts and len(t.ghosts[0]) > 2:    # a laser has no wind to show
                     self.draw_ghost_wind(painter, t)
         for e in gm.effects:
@@ -111,12 +113,14 @@ class Painting:
         p.setBrush(QColor(27, 19, 12, 170))
         p.drawRoundedRect(box, 11, 11)
         ax, ay, d = box.left() + 14, sy, 1 if w >= 0 else -1
-        p.setPen(QPen(QColor(154, 208, 255, 220), 2))
+        tint = QColor.fromRgba(t.color)     # same colour as the tank's trail
+        tint.setAlpha(230)
+        p.setPen(QPen(tint, 2))
         p.drawLine(QPointF(ax - 6 * d, ay), QPointF(ax + 4 * d, ay))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(154, 208, 255, 220))
+        p.setBrush(tint)
         p.drawPolygon(QPolygonF([QPointF(ax + 8 * d, ay), QPointF(ax + 2 * d, ay - 4), QPointF(ax + 2 * d, ay + 4)]))
-        p.setPen(QColor(243, 231, 211, 210))
+        p.setPen(tint)
         p.drawText(QRectF(box.left() + 24, box.top(), tw + 6, 22), Qt.AlignVCenter | Qt.AlignLeft, txt)
 
     def draw_projectile(self, p, pr):

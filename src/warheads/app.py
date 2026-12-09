@@ -705,6 +705,15 @@ class GameView(QQuickPaintedItem, Painting):
         self._update_hud(gm)
         self.update()
 
+    @staticmethod
+    def _last_shot(gm, me):
+        """Angle, power and wind of the own tank's last shot, as one HUD line; a dash before the first."""
+        last = gm.last_shot.get((me.slot, me.name))
+        if last is None:
+            return "–"
+        a, p, w = last
+        return f"{display_angle(a)}° · {int(round(p))} · {'→' if w >= 0 else '←'}{abs(w) / S_WIND * 10:.1f}"
+
     def _ff_hint(self, gm):
         keys = self._settings["keys"]["fast_forward"]
         if gm.demo or not gm.cpu_only or gm.state == "over" or not keys:
@@ -836,6 +845,7 @@ class GameView(QQuickPaintedItem, Painting):
             "meTurn": me is act and gm.state != "over",
             "tanks": tanks,
             "angle": display_angle(me.angle), "power": int(round(me.power)),
+            "last": self._last_shot(gm, me),
             "fuel": min(1.0, max(0.0, me.fuel / gm.fuel_full(me))),
             "weapon": me.weapon, "weapons": weapons,
             "wind": gm.wind / S_WIND, "windText": f"{abs(gm.wind) / S_WIND * 10:.1f}",

@@ -70,6 +70,7 @@ class Combat:
             self.timers.append([0.8, lambda: None])    # a beat before the next turn
             return
         t.shots += 1
+        self.last_shot[(t.slot, t.name)] = (t.angle, t.power, self.wind)   # kept across rounds for the HUD
         if t.cpu and self.cpu_plan is not None:
             slot = self.cpu_plan[3].slot
             t.ranged[slot] = t.ranged.get(slot, 0) + 1
