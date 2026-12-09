@@ -106,6 +106,10 @@ The bigger weapons unlock after a few rounds (by rounds, by wins, or all open; s
 - **Interceptors** (once per round) take a turn too: until your next turn they shoot down the first
   foreign shell that comes close. The Laser gets through.
 
+Damage weakens a tank: its shots reach less far the fewer hit points it has left, down to half the
+reach at 0 HP. The Laser keeps its range and loses damage instead, down to half. Armor protects the
+hit points and with them the shot strength.
+
 Craters stay, tunnels and overhangs too, and ground with nothing below it falls down after every
 blast. The whole flight path stays visible, with a dashed ghost trail of each tank's last shot in
 that tank's colour, the Laser's straight beam included; the wind label above it has the same colour.

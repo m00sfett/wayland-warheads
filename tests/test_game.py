@@ -1,3 +1,4 @@
+import math
 import random
 import sys
 import unittest
@@ -374,6 +375,24 @@ class MultiTest(unittest.TestCase):
         gm2.tanks[0].weapon = LASER
         gm2.fire()
         self.assertEqual(gm2.tanks[1].hp, 100)
+
+    def test_damage_weakens_shots(self):
+        gm, wd = self.game(2)
+        a, b = gm.tanks
+        self.assertEqual(a.punch, 1.0)
+        a.hp = 0
+        self.assertEqual(a.punch, 0.5)
+        a.hp, a.max_hp = 160, 320                  # story enemies: measured against their own max
+        self.assertEqual(a.punch, 0.75)
+        a.hp, a.max_hp = 50, 100
+        p = wd.launch(a, 45, 60)
+        a.hp = 100
+        q = wd.launch(a, 45, 60)
+        self.assertAlmostEqual(math.hypot(p.vx, p.vy) ** 2 / math.hypot(q.vx, q.vy) ** 2, 0.75)  # reach ∝ v²
+        a.hp, a.weapon = 50, LASER                 # the laser keeps its speed and loses damage instead
+        gm.round_no = 4
+        gm.fire()
+        self.assertEqual(b.hp, 100 - round(70 * 0.75))     # hurt() deals whole points
 
     def test_drive_range_tiers(self):
         for drive, fuel in (("off", 0), ("short", 40), ("medium", S_FUEL), ("long", 160)):

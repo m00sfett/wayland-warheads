@@ -12,6 +12,10 @@
 - The HUD shows angle, power and wind of your last shot under the current values, also after a
   new round (#23).
 - The other tanks in the HUD show how much fuel they have left, under their health bar.
+- Damaged tanks shoot weaker: the reach of every projectile shrinks with the tank's health, down
+  to half at 0 HP. The Laser keeps its speed and loses damage instead, down to half at 0 HP.
+  Health counts against the tank's own maximum, armor does not count. Applies in battles and in
+  story mode, and the CPU aims with it (#29).
 - New options Driving (Off, Short, Medium, Long: 40, 80 or 160 px of fuel per turn) and Dodging
   (Turn fuel, Off, or an own Short, Medium or Long budget per enemy shot). The defaults keep the old
   behaviour; CPU tanks follow the same rules; story mode keeps its own fuel (#20).
