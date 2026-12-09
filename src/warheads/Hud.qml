@@ -321,11 +321,21 @@ Rectangle {
                         font.family: uiFont; font.pixelSize: 11; font.weight: Font.DemiBold
                         font.features: { "tnum": 1 }
                     }
-                    Meter {
+                    Column {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: (win.hud.tanks || []).length > 1 ? 70 : 120
-                        value: foe.modelData.hp / (foe.modelData.max || 100)
-                        fill: foe.modelData.hp > 30 ? foe.modelData.color : win.amber
+                        spacing: 3
+                        Meter {
+                            width: (win.hud.tanks || []).length > 1 ? 70 : 120
+                            value: foe.modelData.hp / (foe.modelData.max || 100)
+                            fill: foe.modelData.hp > 30 ? foe.modelData.color : win.amber
+                        }
+                        Meter {     // fuel left: how far it can still drive or dodge
+                            width: (win.hud.tanks || []).length > 1 ? 70 : 120
+                            height: 5
+                            visible: foe.modelData.alive
+                            value: foe.modelData.fuel
+                            fill: win.inkSoft
+                        }
                     }
                 }
             }

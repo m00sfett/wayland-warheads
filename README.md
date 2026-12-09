@@ -110,6 +110,7 @@ Craters stay, tunnels and overhangs too, and ground with nothing below it falls 
 blast. The whole flight path stays visible, with a dashed ghost trail of each tank's last shot in
 that tank's colour, the Laser's straight beam included; the wind label above it has the same colour.
 The HUD shows angle, power and wind of your last shot in small type under the current values.
+The other tanks show their fuel left under their health bar.
 
 ### Armor
 

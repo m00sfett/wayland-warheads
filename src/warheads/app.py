@@ -711,6 +711,12 @@ class GameView(QQuickPaintedItem, Painting):
         self.update()
 
     @staticmethod
+    def _fuel_share(gm, t):
+        """Share of a full tank of fuel t has left, 0..1 (0 with driving off)."""
+        full = gm.fuel_full(t)
+        return min(1.0, max(0.0, t.fuel / full)) if full else 0.0
+
+    @staticmethod
     def _last_shot(gm, me):
         """Angle, power and wind of the own tank's last shot for the HUD; dashes before the first."""
         last = gm.last_shot.get((me.slot, me.name))
@@ -834,7 +840,7 @@ class GameView(QQuickPaintedItem, Painting):
         thinking = bool(act.cpu and gm.state == "aim" and (gm.timer > 0 or gm.planner) and not gm.message)
         shown = gm.engaged if story else gm.tanks     # story: only the enemies in the fight
         tanks = [{"name": t.name, "hp": int(t.hp), "armor": int(t.armor), "max": t.max_hp,
-                  "color": QColor.fromRgba(t.color),
+                  "color": QColor.fromRgba(t.color), "fuel": self._fuel_share(gm, t),
                   "alive": t.alive,
                   "level": t.role.title() if story else
                   (f"{t.team} · " if t.team else "") + (KIND_LABELS[t.level] if t.cpu else f"P{t.slot}"),
@@ -855,7 +861,7 @@ class GameView(QQuickPaintedItem, Painting):
             "tanks": tanks,
             "angle": display_angle(me.angle), "power": int(round(me.power)),
             "last": self._last_shot(gm, me),
-            "fuel": min(1.0, max(0.0, me.fuel / gm.fuel_full(me))) if gm.fuel_full(me) else 0.0,
+            "fuel": self._fuel_share(gm, me),
             "weapon": me.weapon, "weapons": weapons,
             "wind": gm.wind / S_WIND, "windText": f"{abs(gm.wind) / S_WIND * 10:.1f}",
             "windNext": wind_range(max(-S_WIND, gm.wind - WIND_STEP), min(S_WIND, gm.wind + WIND_STEP)),
