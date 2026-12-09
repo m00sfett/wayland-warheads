@@ -3,8 +3,8 @@ import math
 from dataclasses import dataclass
 
 from .snow import DIRT_COLORS
-from .weapons import (INTERCEPT_R, LASER, LASER_GRAZE, LASER_GRAZE_DMG, MINI, NUKE, NUKE_LEN, SHELL,
-                      WEAPONS, impact_factor)
+from .weapons import (INTERCEPT_R, LASER, LASER_GRAZE, LASER_GRAZE_DMG, MINI, MINI_DIRECT, NUKE, NUKE_LEN,
+                      SHELL, WEAPONS, impact_factor)
 from .world import DT, Tank
 
 
@@ -182,7 +182,7 @@ class Combat:
             if t is direct or d < reach:
                 frac = 1.0 if t is direct else 1 - d / reach
                 if weapon.kind == "mini" and frac > 0.55:
-                    self.hurt(t, 999)      # one-shot kill on a direct or near-direct hit
+                    self.hurt(t, MINI_DIRECT)
                 else:
                     self.hurt(t, weapon.damage * boost * (0.35 + 0.65 * frac))
 

@@ -166,6 +166,15 @@ class WeaponTest(unittest.TestCase):
         gm.explode(t.x, t.y + 2, WEAPONS[0], direct=t)
         self.assertFalse(t.alive)
 
+    def test_mini_shell_direct_hit_deals_100_not_999(self):
+        gm = self.setup()
+        t = gm.other
+        t.hp = t.max_hp = 150
+        gm.explode(t.x, t.y + 2, WEAPONS[0], direct=t)
+        self.assertEqual(t.hp, 50)
+        gm.explode(t.x, t.y + 2, WEAPONS[0], direct=t)
+        self.assertFalse(t.alive)
+
     def test_mini_shell_edge_is_weak(self):
         gm = self.setup()
         t = gm.other
@@ -309,9 +318,9 @@ class MultiTest(unittest.TestCase):
         a.weapon = LASER
         gm.round_no = 4
         gm.fire()
-        self.assertEqual((b.hp, c.hp, d.hp), (40, 40, 70))    # 60 hit, 60 hit, 30 graze
+        self.assertEqual((b.hp, c.hp, d.hp), (30, 30, 70))    # 70 hit, 70 hit, 30 graze
         self.assertEqual(wd.surface(300), 60)                 # no crater anywhere
-        self.assertEqual(a.ammo[LASER], 0)
+        self.assertEqual(a.ammo[LASER], 2)            # three shots a round
         gm2, wd2 = self.game(2)
         wd2.mat[60:80, 170:175] = DIRT                      # wall between them
         gm2.round_no = 4
