@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 — 2026-12-09
+
+- Installation: `make install` puts the game, a `wayland-warheads` command, a menu entry with a Demo
+  action and the icon below `PREFIX` (default `/usr/local`, `PREFIX="$HOME/.local"` for one user);
+  `make uninstall` removes them again.
+- Arch Linux / CachyOS: `packaging/arch/PKGBUILD` builds a pacman package from the checkout
+  (`makepkg -si`), with all dependencies.
+- The README is rewritten: installation, how the weapons, wind, teams and snow work, the story mode
+  and all options in one place.
+
 ## 0.5.1 — 2026-12-09
 
 - Holding Tab or Shift+Tab no longer spins through the weapon list: each press switches one weapon

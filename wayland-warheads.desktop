@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Wayland Warheads
+GenericName=Artillery Game
+Comment=Retro artillery duel on top of your taskbar
+Exec=wayland-warheads
+Icon=wayland-warheads
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=artillery;tanks;retro;
+Actions=demo;
+
+[Desktop Action demo]
+Name=Demo (CPU vs. CPU)
+Exec=wayland-warheads --demo

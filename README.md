@@ -2,29 +2,72 @@
 
 <img src="assets/wayland-warheads.png" width="96" align="right" alt="Wayland Warheads icon">
 
-A tiny retro artillery game that sits on top of your taskbar. Two tanks sit on a destructible
-landscape drawn as a transparent Wayland overlay right above your taskbar and take turns lobbing
-shells at each other, right across your desktop. Play against the CPU, or with up to four tanks
-in any mix of humans taking turns at one keyboard and CPU players from Rookie to Ace.
+A tiny retro artillery game that lives on top of your taskbar. Tanks sit on a destructible
+landscape, drawn as a transparent Wayland overlay right above the panel, and take turns lobbing
+shells at each other across your desktop. Play against the CPU, with up to four tanks in any mix of
+humans at one keyboard and CPU players from Rookie to Ace, or roll through a six-chapter story
+campaign.
+
+The rest of your desktop stays usable: only the ground, the tanks and the HUD bar take clicks.
 
 ## Requirements
 
-- A Wayland compositor with `wlr-layer-shell` support (KDE Plasma/KWin, Hyprland, Sway).
+- A Wayland compositor with `wlr-layer-shell` support: KDE Plasma (KWin), Hyprland, Sway.
   GNOME is not supported.
-- Python 3.11+, PySide6, numpy and layer-shell-qt. On Arch/CachyOS:
+- Python 3.11+ with PySide6 and numpy, plus layer-shell-qt and Qt Multimedia. On Arch/CachyOS:
 
 ```bash
 sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 ```
 
+## Installation
+
+### Arch Linux / CachyOS package
+
+Builds a pacman package from the checkout and installs it, dependencies included:
+
+```bash
+git clone https://github.com/m00sfett/wayland-warheads.git
+cd wayland-warheads/packaging/arch
+makepkg -si
+```
+
+Remove it again with `sudo pacman -R wayland-warheads`. To update, pull and run `makepkg -si`
+again.
+
+### Any distribution
+
+Install the requirements with your package manager, then:
+
+```bash
+make install PREFIX="$HOME/.local"   # just for you
+sudo make install                    # system-wide, below /usr/local
+```
+
+Both add `wayland-warheads` to `PREFIX/bin` and an entry to the application menu. `make uninstall`
+with the same `PREFIX` removes everything again.
+
+### Straight from the clone
+
+No installation needed: the launcher in the repository root works as is, also through a symlink.
+
+```bash
+./wayland-warheads
+```
+
 ## Running
 
 ```bash
-./wayland-warheads                 # you vs. the CPU (more players under Options → Players,
-                                   # the campaign under Options → Mode)
-./wayland-warheads --demo          # CPU vs. CPU
-./wayland-warheads --screen DP-1   # pick a screen (default: the largest one)
+wayland-warheads                 # you vs. the CPU
+wayland-warheads --demo          # CPU vs. CPU
+wayland-warheads --screen DP-1   # pick a screen (default: the largest one)
 ```
+
+The menu entry has a Demo action too. More players, teams, snow and the story campaign are set up
+in the options (Esc).
+
+If the keys don't respond, click the ground once. On KDE Plasma the game follows a floating panel
+and sits right on top of it.
 
 ## Controls
 
@@ -44,31 +87,51 @@ sudo pacman -S pyside6 python-numpy layer-shell-qt qt6-multimedia
 
 All keys except Esc and 1 – 9 can be changed under Options → Controls, several per action.
 
+## How it plays
+
+### Weapons
+
+The bigger weapons unlock after a few rounds (by rounds, by wins, or all open; see Options).
+
+- **Mini Shell** kills with a direct hit. **Shell**, **Triple Shot** and **Big Bertha** hit a little
+  harder the faster they land, and a little harder again when they come down steeply.
+- **Quake** and **Quake L** send a wave through the ground that cracks it and lets it sink;
+  everyone on it takes fall damage, you too. They only work where they hit the ground: a Quake on a
+  tank does nothing, a Quake L on a tank does 3 damage and no wave.
+- **Laser** (once per round) fires dead straight along the barrel, ignores wind and gravity and
+  goes through every tank on its line.
+- **Nuke** is armed, not fired: Fire locks angle and power and ends your turn, and on your next turn
+  Fire launches it, nothing else. An armed tank can't move, and any hit on it sets the nuke off
+  where it stands.
+- **Interceptors** (once per round) take a turn too: until your next turn they shoot down the first
+  foreign shell that comes close. The Laser gets through.
+
+Craters stay, tunnels and overhangs too, and ground with nothing below it falls down after every
+blast. The whole flight path stays visible, with a faint ghost trail of your last shot.
+
+### Wind
+
+The wind holds until every tank has had its turn, then changes by at most 2. The HUD shows the
+range for the next cycle.
+
+### Driving and dodging
+
 Tanks pick up speed for a moment and roll out when you let go. A run-up gets them over higher
-steps, like the rim of a crater, than a standing start.
+steps, like the rim of a crater, than a standing start. Uphill costs more fuel.
 
 While another tank's shot is in the air you can dodge with your drive keys, using the fuel left
 from your turn. Fuel burned dodging is missing from your next turn.
 
-The wind holds until every tank has had its turn, then changes by at most 2; the HUD shows the
-range for the next cycle. The Nuke is not fired but armed: Fire locks angle and power and ends
-your turn, and on your next turn Fire launches it, nothing else. An armed tank can't move, and any
-hit on it sets the nuke off where it stands. Interceptors (once per round) also take a turn: until
-your next turn they shoot down the first foreign shell that comes close. The Laser gets through.
+### Players and teams
 
-Shells, Triple Shots and Big Berthas hit a little harder the faster they land, and a little harder
-again when they come down steeply.
-
-Quakes only work where they hit the ground. A Quake that lands on a tank does nothing; a Quake L
-that lands on one does 3 damage and no wave.
-
-If the keys don't respond, click the ground once. Only the ground, the tanks and the HUD bar take
-clicks; everything above stays click-through, so you can keep using your desktop. On KDE Plasma
-the game follows a floating panel and sits right on top of it.
+Options → Players sets each of the four slots to Human, a CPU level (Rookie to Ace) or Off, and
+renames it. Humans take turns at one keyboard, each with their own drive keys.
 
 With three or four tanks you can play in teams (Options → Teams, then pick A or B per player on the
 Players page): 2 against 1, 3 against 1 or 2 against 2, humans and CPUs mixed. The teams take turns,
 shells hurt teammates too, and the round goes to the last team standing.
+
+### Snow
 
 Snow (Options → Snow) falls with the game's wind and piles up as real ground: explosions throw it
 into the air, tracks press it flat, and swinging the barrel wipes it off your tank. Deep snow slows
@@ -86,42 +149,56 @@ was the first turn. Anyone else who sees you joins the fight. It ends when the e
 destroyed, or when you stay out of their sight for two of your turns.
 
 Each chapter has goals, shown at the top: reach the flag, push the supply truck to the depot,
-topple the radio masts, destroy every enemy. In the way are crates and fences (drive over them),
-rocks and stone walls (shoot them), barrels (push them, and they go up when shot) and a truck to
-push: keep the barrel low on it while you drive. To topple a tree or a mast, drive into it with
-the barrel tip high on it, at about 25 to 40 degrees; a felled tree bridges a gap. Holes are no trap:
-a barrel dug into a rise rides up instead of stopping you, and after a short push the tracks bite
-over a dirt wall as high as the hull. Rocks, stone walls and taller walls need a shell. Mines hide
-under the snow until your plow uncovers them. Pickups: repair kit, ammo, armor plate (halves the next two
-hits), snow chains and scrap.
+topple the radio masts, destroy every enemy. On the way:
+
+- Crates and fences: drive over them. Rocks and stone walls: shoot them. Barrels: push them, and
+  they go up when shot.
+- The supply truck: push it, with the barrel kept low on it while you drive.
+- Trees and masts: drive into them with the barrel tip high on them, at about 25 to 40 degrees. A
+  felled tree bridges a gap.
+- Holes are no trap: a barrel dug into a rise rides up instead of stopping you, and after a short
+  push the tracks bite over a dirt wall as high as the hull. Rocks, stone walls and taller walls
+  need a shell.
+- Mines hide under the snow until your plow uncovers them.
+- Pickups: repair kit, ammo, armor plate (halves the next two hits), snow chains and scrap.
 
 Enemies: scouts, tanks, patrols that drive back and forth, mortars, bunkers that never move and
 the fortress at the end. Wrecks give scrap; between chapters the workshop turns it into a better
-engine, armor, fuel tank and plow blade (keys 1 – 4). Every chapter unlocks another weapon (the last one two).
+engine, armor, fuel tank and plow blade (keys 1 – 4). Every chapter unlocks another weapon (the
+last one two).
+
 Options → Story level picks Easy, Medium or Hard. Progress, scrap and upgrades are saved; if your
 tank is wrecked, the chapter starts over. N restarts the chapter.
 
+## Options
+
+Esc opens the options and pauses the game. Besides players, teams, snow and the mode there are:
+difficulty, terrain (Flat to Insane), pixel level (Fine, Retro, Chunky), how weapons unlock, side
+walls, the ghost trail, effects ("Reduced" turns off flash and screen shake, for when you are
+reading or in a call) and the volume.
+
 ## Hiding and settings
 
-Click the tray icon to hide the game and click it again to bring it back; the game pauses
-while it is hidden. The minimize button in the HUD and B hide it too.
+Click the tray icon to hide the game and click it again to bring it back; the game pauses while it
+is hidden. The minimize button in the HUD and B hide it too.
 
-Settings live in `~/.config/wayland-warheads/settings.json`, generated sounds in
-`~/.cache/wayland-warheads/`.
+Settings live in `~/.config/wayland-warheads/settings.json`. The sounds are synthesized on first
+start, no samples, and cached in `~/.cache/wayland-warheads/`.
 
-## Tests
+## Development
 
 ```bash
 python3 -m unittest discover -s tests
 bin/release-notes --self-test
 ```
 
+The game logic is Qt-free and covered by the tests; the UI is QML plus a QPainter playfield. Changes
+go into [CHANGELOG.md](CHANGELOG.md), and `bin/release-notes <tag>` builds the text of a GitHub
+release from it, covering every version since the previous release.
+
 ## Status
 
-Beta.
-
-Release notes are built from [CHANGELOG.md](CHANGELOG.md): `bin/release-notes <tag>` prints the
-text for a GitHub release, covering every version since the previous release.
+Beta. Releases are published as GitHub pre-releases.
 
 ## License
 
