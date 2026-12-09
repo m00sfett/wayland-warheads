@@ -597,9 +597,9 @@ class GameView(QQuickPaintedItem, Painting):
         elif action == "fire" and not rep:
             if not gm.active.cpu:
                 gm.fire()
-        elif action == "next_weapon":
+        elif action == "next_weapon" and not rep:     # a held Tab must not spin through the list
             gm.cycle_weapon(1)
-        elif action == "prev_weapon":
+        elif action == "prev_weapon" and not rep:
             gm.cycle_weapon(-1)
         elif action == "fast_forward" and not rep:
             self.ff = gm.cpu_only and not self.ff
@@ -756,10 +756,11 @@ class GameView(QQuickPaintedItem, Painting):
             wd, s = gm.world, gm.world.scale
             stage = self.parentItem()
             origin = self.mapToScene(QPointF(0, 0)) - QPointF(stage.x(), stage.y())   # without shake
-            if self.tops_ver != (id(wd), wd.version):
+            # keyed on the world object itself: id() of a freed world can come back for a new one
+            if self.tops_ver is None or self.tops_ver[0] is not wd or self.tops_ver[1] != wd.version:
                 solid = wd.mat != AIR
                 self.tops = np.where(solid.any(axis=0), wd.h - np.argmax(solid[::-1], axis=0), 0)
-                self.tops_ver = (id(wd), wd.version)
+                self.tops_ver = (wd, wd.version)
             base = origin.y() + self.height()
             step = max(8, 48 // s)
             rects = []
