@@ -22,6 +22,7 @@ SNOWY = (SNOW, PACKED, SLUSH)   # fresh, pressed by tracks, dirtied by flying ea
 S_GRAVITY = 240.0
 S_V_PER_POWER = 8.4      # power 100 -> 840 px/s: crosses a 3000 px screen, apex ~1470 px
 S_WIND = 40.0            # max |wind| acceleration
+S_DRIVE_SPEED = 60.0     # tank top speed, screen px/s
 S_TANK_W, S_TANK_H, S_BARREL = 44, 20, 30
 CLIMB = {1: 6, 2: 4, 3: 2}   # max step a tank climbs from a standstill, in game px per pixel level
 AIM_DOWN = 15.0              # the barrel may point this far below the horizon, on either side
@@ -60,6 +61,8 @@ class Tank:
     fall_from: float | None = None
     shots: int = 0
     ranged: dict = field(default_factory=dict)   # CPU: shots fired at each target (slot)
+    misses: dict = field(default_factory=dict)   # CPU: best miss of the last volley at each target (slot), game px
+    aim_at: object = None                        # CPU: target of the volley in the air
     ammo: list = field(default_factory=lambda: [w.ammo for w in WEAPONS])
     ghosts: list = field(default_factory=list)   # trails of the last volley
     ghost_wind: float = 0.0                      # wind when that volley was fired

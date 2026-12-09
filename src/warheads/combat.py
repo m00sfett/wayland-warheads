@@ -71,9 +71,13 @@ class Combat:
             return
         t.shots += 1
         self.last_shot[(t.slot, t.name)] = (t.angle, t.power, self.wind)   # kept across rounds for the HUD
+        t.aim_at = None
         if t.cpu and self.cpu_plan is not None:
-            slot = self.cpu_plan[3].slot
+            t.aim_at = self.cpu_plan[3]
+            slot = t.aim_at.slot
             t.ranged[slot] = t.ranged.get(slot, 0) + 1
+            if w.kind != "laser":
+                t.misses.pop(slot, None)   # filled in again by this volley's best shell
         t.ghosts = []
         t.ghost_wind = self.wind
         self.events.append(("fire", t.weapon))
@@ -131,9 +135,18 @@ class Combat:
                 self.projectiles.remove(p)
                 if p.owner is not None:
                     p.owner.ghosts.append(p.trail)
+                    self._note_miss(p.owner, p.x if hit != "out" else None)
                 if hit != "out":
                     self.explode(p.x, p.y, p.weapon, hit if isinstance(hit, Tank) else None,
                                  impact_factor(p, wd.scale) if p.weapon.kind == "shell" else 1.0)
+
+    def _note_miss(self, o, x):
+        """A CPU remembers how far its best shell of the volley landed from the target ("out": far off)."""
+        tgt = o.aim_at
+        if tgt is None:
+            return
+        d = abs(x - tgt.x) if x is not None else self.world.w
+        o.misses[tgt.slot] = min(d, o.misses.get(tgt.slot, d))
 
     def _intercept(self, o, p):
         """The shielded tank's interceptors shoot `p` down: one shell, then the shield is spent."""

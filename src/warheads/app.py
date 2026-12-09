@@ -832,7 +832,8 @@ class GameView(QQuickPaintedItem, Painting):
             pending.append("armor")
         thinking = bool(act.cpu and gm.state == "aim" and (gm.timer > 0 or gm.planner) and not gm.message)
         shown = gm.engaged if story else gm.tanks     # story: only the enemies in the fight
-        tanks = [{"name": t.name, "hp": int(t.hp), "armor": int(t.armor), "max": t.max_hp, "color": QColor.fromRgba(t.color),
+        tanks = [{"name": t.name, "hp": int(t.hp), "armor": int(t.armor), "max": t.max_hp,
+                  "color": QColor.fromRgba(t.color),
                   "alive": t.alive,
                   "level": t.role.title() if story else
                   (f"{t.team} · " if t.team else "") + (KIND_LABELS[t.level] if t.cpu else f"P{t.slot}"),

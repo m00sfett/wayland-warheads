@@ -8,9 +8,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from warheads.cpu import aim_steps, best_shot, keep_off, run  # noqa: E402
 from warheads.game import Game  # noqa: E402
-from warheads.weapons import LASER, NUKE, SHELL, SHIELD, TRIPLE, WEAPONS  # noqa: E402
-from warheads.world import DT  # noqa: E402
-from helpers import team_game  # noqa: E402
+from warheads.weapons import (BERTHA, LASER, MINI, NUKE, QUAKE, QUAKE_L, SHELL, SHIELD, TRIPLE,  # noqa: E402
+                              WEAPONS)
+from warheads.world import DT, Projectile  # noqa: E402
+from helpers import flat_world, team_game  # noqa: E402
 
 
 class CpuTest(unittest.TestCase):
@@ -157,3 +158,100 @@ class PlanningTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CpuWarheadTest(unittest.TestCase):
+    """The CPU feels out a target with shells before it spends limited warheads (#18)."""
+
+    def game(self, level="ace", seed=0):
+        players = [{"name": "A", "kind": level}, {"name": "B", "kind": "human"}]
+        gm = Game(1200, 600, random.Random(seed), settings={"players": players, "unlock": "all", "snow": "off"})
+        gm.world = flat_world(600, 300, 60)
+        a, b = gm.tanks
+        a.x, b.x = 100, 450
+        a.y = b.y = 60
+        b.hp = 40                     # a big lead: every warhead is tempting
+        return gm, a, b
+
+    def test_first_shot_is_a_probe(self):
+        for level in ("rookie", "normal", "ace"):
+            for seed in range(20):
+                gm, a, b = self.game(level, seed)
+                self.assertEqual(gm._pick_weapon(a, b), SHELL, (level, seed))
+
+    def test_warheads_after_a_close_probe(self):
+        picks = set()
+        for seed in range(40):
+            gm, a, b = self.game("ace", seed)
+            a.misses[b.slot] = 2       # the last shell landed right next to it
+            picks.add(gm._pick_weapon(a, b))
+        self.assertTrue(picks & {QUAKE_L, BERTHA, MINI, LASER}, picks)
+        far = set()
+        for seed in range(40):
+            gm, a, b = self.game("ace", seed)
+            a.misses[b.slot] = 200     # way off: no nuke, Quake L or Bertha yet
+            far.add(gm._pick_weapon(a, b))
+        self.assertFalse(far & {NUKE, QUAKE_L, BERTHA}, far)
+
+    def test_landing_shell_is_remembered(self):
+        gm, a, b = self.game("ace")
+        gm.turn = 0
+        gm.start_turn()
+        gm.cpu_plan = (60, 50, SHELL, b)
+        a.angle, a.power, a.weapon = 60, 50, SHELL
+        gm.fire()
+        self.assertNotIn(b.slot, a.misses)
+        while gm.projectiles:
+            gm.update(DT)
+        self.assertIn(b.slot, a.misses)
+
+
+class CpuQuakeCatchTest(unittest.TestCase):
+    """The CPU drives under an incoming quake, so it lands on the hull (#24)."""
+
+    def game(self, weapon, land_x, b_hp=100, a_hp=100):
+        players = [{"name": "A", "kind": "human"}, {"name": "B", "kind": "ace"}]
+        gm = Game(1200, 600, random.Random(1), settings={"players": players, "snow": "off"})
+        gm.world = wd = flat_world(600, 300, 60)
+        a, b = gm.tanks
+        a.x, b.x = 100, 400
+        a.y = b.y = 60
+        a.hp, b.hp = a_hp, b_hp
+        gm.turn = 0
+        gm.start_turn()
+        b.fuel = 80
+        gm.rng.random = lambda: 0.0          # always reacts
+        gm.projectiles = [Projectile(land_x, 280, 0, 0, WEAPONS[weapon], a)]   # falls straight down
+        gm.state = "flying"
+        gm._plan_dodges()
+        return gm, a, b, wd
+
+    def test_drives_under_a_plain_quake(self):
+        gm, a, b, wd = self.game(QUAKE, 430)
+        self.assertTrue(gm.dodges[id(b)].get("catch"))
+        while gm.projectiles:
+            gm.update(DT)
+        self.assertEqual(b.hp, 100)
+        self.assertEqual(gm.quakes, [])                     # a dud on the hull: no wave
+        self.assertLessEqual(abs(b.x - 430), wd.half)
+
+    def test_quake_l_weighing(self):
+        gm, a, b, wd = self.game(QUAKE_L, 430)              # equal sides: the wave hurts it as much
+        self.assertTrue(gm.dodges[id(b)].get("catch"))
+        while gm.projectiles:
+            gm.update(DT)
+        self.assertEqual(b.hp, 100 - WEAPONS[QUAKE_L].damage)
+        self.assertEqual(gm.quakes, [])
+        gm, a, b, wd = self.game(QUAKE_L, 430, a_hp=20)    # the wave would finish the shooter: let it land
+        self.assertNotIn(id(b), gm.dodges)
+        gm, a, b, wd = self.game(QUAKE_L, 430, b_hp=50, a_hp=20)   # but not at the price of its own life
+        self.assertTrue(gm.dodges[id(b)].get("catch"))
+
+    def test_out_of_reach_or_no_fuel(self):
+        gm, a, b, wd = self.game(QUAKE, 560)                # too far to get there in time
+        self.assertFalse(gm.dodges.get(id(b), {}).get("catch"))
+        gm, a, b, wd = self.game(QUAKE, 430)
+        b.fuel = 0
+        gm.dodges = {}
+        gm._plan_dodges()
+        self.assertNotIn(id(b), gm.dodges)

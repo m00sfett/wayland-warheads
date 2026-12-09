@@ -13,12 +13,11 @@ from .cpu import CpuPlayer
 from .settings import ARMOR, COLORS, LEVELS, clean_settings, make_lineup
 from .snow import Snow
 from .weapons import NUKE, WEAPONS
-from .world import AIM_DOWN, AIR, DEEP, S_WIND, SNOWY, WOOD, Tank, World, generate_heights
+from .world import AIM_DOWN, AIR, DEEP, S_DRIVE_SPEED, S_WIND, SNOWY, WOOD, Tank, World, generate_heights
 
 
 S_FUEL = 80.0
 DRIVE_RANGE = {"off": 0.0, "short": 40.0, "medium": S_FUEL, "long": 160.0}   # screen px of fuel
-S_DRIVE_SPEED = 60.0
 S_DRIVE_ACCEL = 200.0       # px/s²: full speed after 0.3 s
 S_DRIVE_BRAKE = 600.0
 HEAVE_AFTER = 0.35           # story: seconds pushing into a wall before the tracks bite over it

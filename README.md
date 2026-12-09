@@ -137,6 +137,10 @@ Options → Dodging sets the dodge: Turn fuel (as above, the default), Off, or a
 (Short, Medium, Long) that is full again for every enemy shot and leaves your turn's fuel alone. With
 Driving off nobody dodges either. CPU tanks follow the same rules. Story mode keeps its own fuel.
 
+CPU tanks feel out a target with plain shells before they spend the limited weapons, and they drive
+under an incoming Quake when they can get there in time, so it lands on the hull. A Quake L they
+catch only when the shaking field would cost their side more than the other one.
+
 ### Players and teams
 
 Options → Players sets each of the four slots to Human, a CPU level (Rookie to Ace) or Off, and
