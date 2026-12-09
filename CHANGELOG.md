@@ -9,7 +9,7 @@
 - Ghost trails and the wind label above them take the colour of the tank that fired, so several
   trails on the field can be told apart (#22). The Laser leaves its straight beam as a dashed trail
   in the same way (#27).
-- The HUD shows angle, power and wind of your last shot next to the current values, also after a
+- The HUD shows angle, power and wind of your last shot under the current values, also after a
   new round (#23).
 - New options Driving (Off, Short, Medium, Long: 40, 80 or 160 px of fuel per turn) and Dodging
   (Turn fuel, Off, or an own Short, Medium or Long budget per enemy shot). The defaults keep the old
