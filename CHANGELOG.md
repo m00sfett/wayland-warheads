@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.0 — 2026-12-09
+
+- Mini Shell: a direct or near-direct hit now does 100 damage instead of 999, so it still kills a
+  plain 100-HP tank but not an armored one or a big story enemy (#25).
+- Laser: 70 damage on a direct hit instead of 60, and three shots per round instead of one, in
+  battles and in story mode (#26).
+- Ghost trails and the wind label above them take the colour of the tank that fired, so several
+  trails on the field can be told apart (#22). The Laser leaves its straight beam as a dashed trail
+  in the same way (#27).
+- The HUD shows angle, power and wind of your last shot next to the current values, also after a
+  new round (#23).
+- New options Driving (Off, Short, Medium, Long: 40, 80 or 160 px of fuel per turn) and Dodging
+  (Turn fuel, Off, or an own Short, Medium or Long budget per enemy shot). The defaults keep the old
+  behaviour; CPU tanks follow the same rules; story mode keeps its own fuel (#20).
+- New option Armor: +50 extra hit points for the whole match, keeping either the Nuke or the
+  Interceptors, or +100 with neither. Armor takes damage first and does not come back between
+  rounds. Battle mode only (#21).
+- CPU tanks feel out a target with plain shells first and spend their limited weapons only once a
+  shell has landed, chosen by how close it came, the hit points and the distance (#18).
+- CPU tanks drive under an incoming Quake when they can get there in time, so it lands on the hull;
+  a Quake L they catch only when the shaking field would hurt their side more, or kill them (#24).
+
 ## 0.6.1 — 2026-12-09
 
 - License clarified: AGPL-3.0 or, at your option, any later version (README and the Arch package
