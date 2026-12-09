@@ -124,6 +124,11 @@ steps, like the rim of a crater, than a standing start. Uphill costs more fuel.
 While another tank's shot is in the air you can dodge with your drive keys, using the fuel left
 from your turn. Fuel burned dodging is missing from your next turn.
 
+Options → Driving sets how far a tank gets in its turn: Off, Short, Medium (the default) or Long.
+Options → Dodging sets the dodge: Turn fuel (as above, the default), Off, or a budget of its own
+(Short, Medium, Long) that is full again for every enemy shot and leaves your turn's fuel alone. With
+Driving off nobody dodges either. CPU tanks follow the same rules. Story mode keeps its own fuel.
+
 ### Players and teams
 
 Options → Players sets each of the four slots to Human, a CPU level (Rookie to Ace) or Off, and
@@ -176,7 +181,7 @@ tank is wrecked, the chapter starts over. N restarts the chapter.
 
 Esc opens the options and pauses the game. Besides players, teams, snow and the mode there are:
 difficulty, terrain (Flat to Insane), pixel level (Fine, Retro, Chunky), how weapons unlock, side
-walls, the ghost trail, effects ("Reduced" turns off flash and screen shake, for when you are
+walls, driving and dodging, the ghost trail, effects ("Reduced" turns off flash and screen shake, for when you are
 reading or in a call) and the volume.
 
 ## Hiding and settings

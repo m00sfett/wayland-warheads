@@ -20,6 +20,12 @@ class SettingsTest(unittest.TestCase):
         self.assertNotIn("x", s)
         self.assertEqual(clean_settings("garbage"), DEFAULTS)
 
+    def test_drive_options(self):
+        s = clean_settings({})
+        self.assertEqual((s["drive"], s["dodge"]), ("medium", "turn"))     # as before 0.7
+        s = clean_settings({"drive": "far", "dodge": "long"})
+        self.assertEqual((s["drive"], s["dodge"]), ("medium", "long"))
+
     def test_key_bindings(self):
         keys = clean_settings({})["keys"]
         self.assertEqual(keys["fire"], [ord(" "), K_RETURN, K_ENTER])     # Space and Enter fire

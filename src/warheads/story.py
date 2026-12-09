@@ -476,6 +476,9 @@ class Story(Game):
             return
         super().select_weapon(i)
 
+    def drive_rules(self):
+        return "medium", "turn"       # the drive options are for battles; the story keeps its own fuel
+
     def fuel_full(self, t):
         return super().fuel_full(t) * ((1 + 0.3 * self.up["tank"]) if t is self.player else 1)
 

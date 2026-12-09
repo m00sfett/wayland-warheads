@@ -344,6 +344,44 @@ class MultiTest(unittest.TestCase):
         gm2.fire()
         self.assertEqual(gm2.tanks[1].hp, 100)
 
+    def test_drive_range_tiers(self):
+        for drive, fuel in (("off", 0), ("short", 40), ("medium", S_FUEL), ("long", 160)):
+            gm, wd = self.game(2)
+            gm.opts["drive"] = drive
+            gm.start_turn()
+            self.assertEqual(gm.active.fuel, fuel, drive)
+            x0 = gm.active.x
+            for _ in range(400):
+                gm.drive(1, DT)
+            self.assertAlmostEqual(gm.active.x - x0, fuel, delta=1.5)
+
+    def dodge_run(self, drive, dodge):
+        """P2 holds its drive key through P1's shot; returns (b, how far b moved, b's next turn fuel)."""
+        gm, wd = self.game(2)
+        gm.opts.update(drive=drive, dodge=dodge)
+        gm.start_turn()
+        a, b = gm.tanks
+        a.angle, a.power = 60, 40
+        gm.fire()
+        ctl = Controls()
+        ctl.press("p2_right")
+        x0 = b.x
+        while gm.state != "aim" or gm.active is not b:
+            gm.update(DT, ctl)
+        return b, b.x - x0, b.fuel
+
+    def test_dodge_options(self):
+        _, moved, _ = self.dodge_run("off", "turn")
+        self.assertEqual(moved, 0)                            # no driving at all
+        _, moved, _ = self.dodge_run("medium", "off")
+        self.assertEqual(moved, 0)
+        for dodge, reach in (("short", 40), ("long", 160)):  # own budget: the next turn stays full
+            b, moved, fuel = self.dodge_run("medium", dodge)
+            self.assertGreater(moved, 0, dodge)
+            self.assertLessEqual(moved, reach + 1, dodge)
+            self.assertEqual(fuel, S_FUEL, dodge)
+            self.assertEqual(b.dodged, 0, dodge)
+
     def test_dodge_spends_next_turns_fuel(self):
         gm, wd = self.game(2)
         a, b = gm.tanks

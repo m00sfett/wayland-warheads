@@ -17,6 +17,7 @@ from .world import AIM_DOWN, AIR, DEEP, S_WIND, SNOWY, WOOD, Tank, World, genera
 
 
 S_FUEL = 80.0
+DRIVE_RANGE = {"off": 0.0, "short": 40.0, "medium": S_FUEL, "long": 160.0}   # screen px of fuel
 S_DRIVE_SPEED = 60.0
 S_DRIVE_ACCEL = 200.0       # px/s²: full speed after 0.3 s
 S_DRIVE_BRAKE = 600.0
@@ -181,9 +182,24 @@ class Game(CpuPlayer, Combat):
     def usable(self, tank, i):
         return 0 <= i < len(WEAPONS) and tank.ammo[i] != 0 and self.unlocked(tank, i)
 
+    def drive_rules(self):
+        """(drive, dodge) options: how far a tank drives in its turn and while a foe's shot flies."""
+        return self.opts["drive"], self.opts["dodge"]
+
     def fuel_full(self, t):
         """Fuel a tank starts its turn with."""
-        return S_FUEL / self.world.scale
+        return DRIVE_RANGE[self.drive_rules()[0]] / self.world.scale
+
+    def dodge_budget(self):
+        """Own dodge budget per enemy shot in game px, or None: dodging uses the fuel left from the turn."""
+        drive, dodge = self.drive_rules()
+        if drive == "off" or dodge == "off":
+            return 0.0
+        return None if dodge == "turn" else DRIVE_RANGE[dodge] / self.world.scale
+
+    def dodge_left(self, t):
+        b = self.dodge_budget()
+        return t.fuel if b is None else min(b, t.dodge_fuel)
 
     def start_turn(self):
         t = self.active
@@ -226,7 +242,9 @@ class Game(CpuPlayer, Combat):
     def drive(self, direction, dt, tank=None, dodge=False):
         """Drive the active tank in its turn, or (dodge=True) any other tank while a shot is in the air."""
         t, wd = tank or self.active, self.world
-        if (self.state not in ("aim", "roam") and not dodge) or t.fuel <= 0 or t.fall_from is not None or not t.alive:
+        pool = "dodge_fuel" if dodge and self.dodge_budget() is not None else "fuel"
+        if (self.state not in ("aim", "roam") and not dodge) or (self.dodge_left(t) if dodge else t.fuel) <= 0 \
+                or t.fall_from is not None or not t.alive:
             t.vx, t.stall = 0.0, 0.0
             return False
         vmax = S_DRIVE_SPEED * t.speed / wd.scale
@@ -241,7 +259,7 @@ class Game(CpuPlayer, Combat):
         if not t.vx:
             return False
         d, left, moved = (1 if t.vx > 0 else -1), abs(t.vx) * dt, False
-        while left > 1e-9 and t.fuel > 0:     # one pixel at a time, so no step gets skipped
+        while left > 1e-9 and getattr(t, pool) > 0:     # one pixel at a time, so no step gets skipped
             step = min(1.0, left)
             left -= step
             nx = min(wd.w - wd.half - 1, max(wd.half, t.x + d * step))
@@ -277,8 +295,8 @@ class Game(CpuPlayer, Combat):
                 break
             dist = abs(nx - t.x)
             cost = dist + max(0.0, ny - t.y) * 1.5 + (dist * 0.5 if snowy else 0.0)
-            t.fuel -= cost
-            if dodge:
+            setattr(t, pool, getattr(t, pool) - cost)
+            if dodge and pool == "fuel":
                 t.dodged += cost
             if ny - t.y > wd.climb:
                 t.vx *= 0.5   # the bump ate the run-up

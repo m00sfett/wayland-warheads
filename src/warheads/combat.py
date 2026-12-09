@@ -87,6 +87,9 @@ class Combat:
         for _ in range(8):
             self._particle(mx, my, self.rng.uniform(-12, 12), self.rng.uniform(4, 22), 1.2,
                            0xFF9A9A9A, "smoke", self.rng.uniform(4, 9))
+        budget = self.dodge_budget()
+        for o in self.tanks:      # an own dodge budget is filled anew for every shot
+            o.dodge_fuel = 0.0 if o is t or budget is None else budget
         self._plan_dodges()
 
     def _laser(self, t):

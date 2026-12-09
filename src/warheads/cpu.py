@@ -220,7 +220,7 @@ class CpuPlayer:
         """CPU tanks see the shot coming and may drive out of the way, depending on their level."""
         wd = self.world
         for o in self.tanks:
-            if not o.cpu or o is self.active or not o.alive or o.fuel <= 0 or o.armed:
+            if not o.cpu or o is self.active or not o.alive or self.dodge_left(o) <= 0 or o.armed:
                 continue
             chance, react = DODGE.get(o.level, DODGE["normal"])
             danger = None

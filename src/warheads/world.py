@@ -42,6 +42,7 @@ class Tank:
     power: float = 60.0
     fuel: float = 0.0
     dodged: float = 0.0      # fuel spent dodging since the last own turn
+    dodge_fuel: float = 0.0  # own dodge budget for the shot in the air (dodge option short/medium/long)
     weapon: int = 1
     armed: tuple | None = None   # (angle, power) of a nuke prepared last turn
     shield: bool = False         # interceptors up until the own next turn

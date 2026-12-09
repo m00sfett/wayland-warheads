@@ -63,13 +63,16 @@ LABELS = {
           "unlock": {"rounds": "By rounds", "wins": "By wins", "all": "All open"},
           "edges": {"vanish": "Vanish", "bounce": "Bounce", "wrap": "Wrap"},
           "ghost": {True: "On", False: "Off"},
+          "drive": {"off": "Off", "short": "Short", "medium": "Medium", "long": "Long"},
+          "dodge": {"turn": "Turn fuel", "off": "Off", "short": "Short", "medium": "Medium", "long": "Long"},
           "effects": {"full": "Full", "reduced": "Reduced"},
           "teams": {"off": "Off", "sides": "Sides", "random": "Mixed"},
           "snow": {"off": "Off", "light": "Light", "medium": "Medium", "heavy": "Heavy"},
           "mode": {"battle": "Battle", "story": "Story"},
           "story_level": {"easy": "Easy", "medium": "Medium", "hard": "Hard"}}
 MENU = (("mode", "Mode"), ("story_level", "Story level"), ("players", "Players"), ("teams", "Teams"), ("terrain", "Terrain"), ("pixel", "Pixels"),
-        ("unlock", "Unlocks"), ("edges", "Side walls"), ("ghost", "Ghost trail"), ("effects", "Effects"),
+        ("unlock", "Unlocks"), ("edges", "Side walls"), ("drive", "Driving"),
+        ("dodge", "Dodging"), ("ghost", "Ghost trail"), ("effects", "Effects"),
         ("snow", "Snow"), ("volume", "Volume"),
         ("controls", "Controls"), ("new", "New match"), ("quit", "Quit game"))
 NEXT_ROUND = ("terrain", "pixel")   # options that only take effect with the next round
@@ -846,7 +849,7 @@ class GameView(QQuickPaintedItem, Painting):
             "tanks": tanks,
             "angle": display_angle(me.angle), "power": int(round(me.power)),
             "last": self._last_shot(gm, me),
-            "fuel": min(1.0, max(0.0, me.fuel / gm.fuel_full(me))),
+            "fuel": min(1.0, max(0.0, me.fuel / gm.fuel_full(me))) if gm.fuel_full(me) else 0.0,
             "weapon": me.weapon, "weapons": weapons,
             "wind": gm.wind / S_WIND, "windText": f"{abs(gm.wind) / S_WIND * 10:.1f}",
             "windNext": wind_range(max(-S_WIND, gm.wind - WIND_STEP), min(S_WIND, gm.wind + WIND_STEP)),
