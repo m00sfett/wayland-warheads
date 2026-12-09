@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 — 2026-12-09
+
+- Holding Tab or Shift+Tab no longer spins through the weapon list: each press switches one weapon.
+- The click-through area of the overlay can no longer keep the shape of an earlier battlefield
+  after a new round or chapter.
+- A test now pins down that stone stays impassable when the tracks bite over a dirt wall.
+
 ## 0.5.0 — 2026-12-08
 
 - Story mode (Options → Mode): a campaign of six chapters on fields three to four screens wide. You
