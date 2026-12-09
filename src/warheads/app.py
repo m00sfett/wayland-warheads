@@ -597,9 +597,9 @@ class GameView(QQuickPaintedItem, Painting):
         elif action == "fire" and not rep:
             if not gm.active.cpu:
                 gm.fire()
-        elif action == "next_weapon":
+        elif action == "next_weapon" and not rep:     # a held Tab must not spin through the list
             gm.cycle_weapon(1)
-        elif action == "prev_weapon":
+        elif action == "prev_weapon" and not rep:
             gm.cycle_weapon(-1)
         elif action == "fast_forward" and not rep:
             self.ff = gm.cpu_only and not self.ff
