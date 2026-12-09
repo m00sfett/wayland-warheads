@@ -407,6 +407,17 @@ class DrivingTest(unittest.TestCase):
         self.assertGreaterEqual(top, 74)
         self.assertGreater(me.x, 140)
 
+    def test_stone_on_a_dirt_step_is_not_heaved_over(self):
+        gm = story()
+        wd, me = flat(gm, ground=60)
+        self.bump(gm, wd, 130, 160, 68)          # 8 px of dirt ...
+        wd.mat[68:76, 130:160] = STONE           # ... capped with 8 px of stone: lower than the hull
+        wd.touch()
+        for _ in range(240):
+            gm.update(DT, Ctl(1))
+        self.assertLess(me.x, 130)
+        self.assertEqual(me.y, 60)
+
     def test_a_wall_taller_than_the_hull_stops_you_and_says_so(self):
         gm = story()
         wd, me = flat(gm, ground=60)
